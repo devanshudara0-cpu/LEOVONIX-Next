@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="leovonix_bg">#05060B</color>
+    <color name="leovonix_surface">#0D1020</color>
+    <color name="leovonix_cyan">#00E5FF</color>
+    <color name="ic_launcher_background">#05060B</color>
+</resources>

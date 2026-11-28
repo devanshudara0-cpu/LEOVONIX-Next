@@ -1,0 +1,2117 @@
+package com.leovonix.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import coil3.compose.AsyncImage
+import com.leovonix.app.data.AppPreferences
+import com.leovonix.app.data.CatalogRepository
+import com.leovonix.app.data.ExtensionKind
+import com.leovonix.app.data.ExtensionStore
+import com.leovonix.app.data.ExtensionInfo
+import com.leovonix.app.data.Media
+import com.leovonix.app.data.MediaRegistry
+import com.leovonix.app.data.builtInExtensions
+import com.leovonix.app.data.demoCatalog
+import com.leovonix.app.data.featuredMedia
+import com.leovonix.app.data.mediaById
+import com.leovonix.app.data.mediaForExtension
+import com.leovonix.app.data.newMedia
+import com.leovonix.app.data.trendingMedia
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val Home = "home"
+    const val Search = "search"
+    const val Library = "library"
+    const val Downloads = "downloads"
+    const val Settings = "settings"
+    const val Extensions = "extensions"
+    const val Detail = "detail/{mediaId}"
+    const val Player = "player/{mediaId}"
+    const val Extension = "extension/{extensionId}"
+
+    fun detail(id: String) = "detail/$id"
+    fun player(id: String) = "player/$id"
+    fun extension(id: String) = "extension/$id"
+}
+
+private data class BottomNavItem(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+private data class LiveSection(
+    val extension: ExtensionInfo,
+    val items: List<Media>
+)
+
+private val bottomNavItems = listOf(
+    BottomNavItem(Routes.Home, "Home", Icons.Rounded.Home),
+    BottomNavItem(Routes.Search, "Search", Icons.Rounded.Search),
+    BottomNavItem(Routes.Library, "My List", Icons.Rounded.BookmarkBorder),
+    BottomNavItem(Routes.Downloads, "Downloads", Icons.Rounded.Download)
+)
+
+@Composable
+fun LeoVoniXApp() {
+    val context = LocalContext.current
+    val prefs = remember { AppPreferences(context) }
+    val extensionStore = remember { ExtensionStore(context) }
+    val catalog = remember { CatalogRepository(extensionStore) }
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val route = backStackEntry?.destination?.route
+    val mainRoutes = remember { setOf(Routes.Home, Routes.Search, Routes.Library, Routes.Downloads) }
+    val showBottomBar = route in mainRoutes
+
+    Scaffold(
+        containerColor = Midnight,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            if (showBottomBar) {
+                LeoBottomBar(route = route, navController = navController)
+            }
+        }
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.Home,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = padding.calculateBottomPadding())
+        ) {
+            composable(Routes.Home) {
+                HomeScreen(
+                    prefs = prefs,
+                    store = extensionStore,
+                    catalog = catalog,
+                    onOpenMedia = { navController.navigate(Routes.detail(it.id)) },
+                    onOpenSettings = { navController.navigate(Routes.Settings) },
+                    onOpenExtensions = { navController.navigate(Routes.Extensions) },
+                    onOpenLibrary = { navController.navigate(Routes.Library) }
+                )
+            }
+            composable(Routes.Search) {
+                SearchScreen(
+                    catalog = catalog,
+                    onOpenMedia = { navController.navigate(Routes.detail(it.id)) },
+                    onOpenSettings = { navController.navigate(Routes.Settings) }
+                )
+            }
+            composable(Routes.Library) {
+                LibraryScreen(
+                    prefs = prefs,
+                    onOpenMedia = { navController.navigate(Routes.detail(it.id)) },
+                    onOpenSettings = { navController.navigate(Routes.Settings) },
+                    onExplore = { navController.navigate(Routes.Home) }
+                )
+            }
+            composable(Routes.Downloads) {
+                DownloadsScreen(
+                    onOpenSettings = { navController.navigate(Routes.Settings) },
+                    onExplore = { navController.navigate(Routes.Home) }
+                )
+            }
+            composable(Routes.Settings) {
+                SettingsScreen(
+                    prefs = prefs,
+                    onBack = { navController.popBackStack() },
+                    onManageExtensions = { navController.navigate(Routes.Extensions) }
+                )
+            }
+            composable(Routes.Extensions) {
+                ExtensionsScreen(
+                    store = extensionStore,
+                    onBack = { navController.popBackStack() },
+                    onOpenExtension = { navController.navigate(Routes.extension(it.id)) }
+                )
+            }
+            composable(Routes.Extension) { entry ->
+                val extension = extensionStore.extensionById(entry.arguments?.getString("extensionId").orEmpty())
+                if (extension == null) {
+                    NotFoundScreen(onBack = { navController.popBackStack() })
+                } else {
+                    ExtensionDetailScreen(
+                        extension = extension,
+                        catalog = catalog,
+                        onBack = { navController.popBackStack() },
+                        onOpenMedia = { navController.navigate(Routes.detail(it.id)) }
+                    )
+                }
+            }
+            composable(Routes.Detail) { entry ->
+                val media = mediaById(entry.arguments?.getString("mediaId").orEmpty())
+                if (media == null) {
+                    NotFoundScreen(onBack = { navController.popBackStack() })
+                } else {
+                    DetailScreen(
+                        media = media,
+                        prefs = prefs,
+                        onBack = { navController.popBackStack() },
+                        onPlay = { navController.navigate(Routes.player(media.id)) },
+                        onOpenMedia = { navController.navigate(Routes.detail(it.id)) }
+                    )
+                }
+            }
+            composable(Routes.Player) { entry ->
+                val media = mediaById(entry.arguments?.getString("mediaId").orEmpty())
+                if (media == null) {
+                    NotFoundScreen(onBack = { navController.popBackStack() })
+                } else {
+                    PlayerScreen(
+                        media = media,
+                        prefs = prefs,
+                        catalog = catalog,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeoBottomBar(route: String?, navController: NavHostController) {
+    NavigationBar(
+        containerColor = DeepSurface.copy(alpha = 0.98f),
+        tonalElevation = 0.dp
+    ) {
+        bottomNavItems.forEach { item ->
+            NavigationBarItem(
+                selected = route == item.route,
+                onClick = {
+                    navController.navigate(item.route) {
+                        popUpTo(Routes.Home) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                icon = { Icon(item.icon, contentDescription = item.label) },
+                label = { Text(item.label) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Midnight,
+                    selectedTextColor = NeonCyan,
+                    indicatorColor = NeonCyan,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    prefs: AppPreferences,
+    store: ExtensionStore,
+    catalog: CatalogRepository,
+    onOpenMedia: (Media) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onOpenLibrary: () -> Unit
+) {
+    val remoteIds = remember(store.customExtensions) { store.remoteExtensions.map { it.id } }
+    var liveSections by remember { mutableStateOf<List<LiveSection>>(emptyList()) }
+    var liveLoading by remember { mutableStateOf(false) }
+    var liveError by remember { mutableStateOf<String?>(null) }
+    val continueItems = remember(prefs.progressRevision) {
+        (demoCatalog + prefs.cachedMedia())
+            .distinctBy { it.id }
+            .map { it to prefs.progressFor(it.id) }
+            .filter { (_, progress) -> progress > 0.01f && progress < 0.98f }
+            .sortedByDescending { it.second }
+            .take(8)
+            .map { it.first }
+    }
+
+    LaunchedEffect(remoteIds) {
+        if (remoteIds.isEmpty()) {
+            liveSections = emptyList()
+            liveError = null
+            return@LaunchedEffect
+        }
+        liveLoading = true
+        liveError = null
+        val loaded = coroutineScope {
+            store.remoteExtensions.map { extension ->
+                async {
+                    LiveSection(
+                        extension = extension,
+                        items = runCatching { catalog.home(extension) }.getOrDefault(emptyList())
+                    )
+                }
+            }.awaitAll()
+        }.filter { it.items.isNotEmpty() }
+        liveSections = loaded
+        liveLoading = false
+        if (loaded.isEmpty()) liveError = "Live extensions returned no titles. Check your connection or extension settings."
+    }
+
+    ScreenBackground {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            item { BrandTopBar(onSettings = onOpenSettings) }
+            item { HeroPager(onOpenMedia = onOpenMedia) }
+            if (liveLoading) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = NeonCyan,
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "Pulling live catalogs…",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+            if (liveSections.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(22.dp))
+                    SectionHeader(
+                        title = "Live from Extensions",
+                        actionLabel = "Manage",
+                        onAction = onOpenExtensions
+                    )
+                }
+                liveSections.forEach { section ->
+                    item {
+                        Text(
+                            text = "From ${section.extension.name}",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
+                        )
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = AppPadding, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(section.items.take(12), key = { it.id }) { media ->
+                                PosterCard(
+                                    media = media,
+                                    onClick = { onOpenMedia(media) },
+                                    modifier = Modifier.width(142.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            liveError?.let { message ->
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .padding(horizontal = AppPadding, vertical = 8.dp)
+                            .fillMaxWidth(),
+                        color = CardSurface,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonMagenta)
+                            Text(
+                                text = message,
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Manage",
+                                color = NeonCyan,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onOpenExtensions)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(24.dp))
+                SectionHeader(
+                    title = "Continue Watching",
+                    actionLabel = "My List",
+                    onAction = onOpenLibrary
+                )
+            }
+            if (continueItems.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .padding(horizontal = AppPadding, vertical = 8.dp)
+                            .fillMaxWidth(),
+                        color = CardSurface,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = NeonCyan)
+                            Text(
+                                text = "Start any title and it will appear here with your progress.",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            } else {
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(continueItems, key = { it.id }) { media ->
+                            ContinueCard(
+                                media = media,
+                                progress = prefs.progressFor(media.id),
+                                onClick = { onOpenMedia(media) }
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(title = "Trending Now")
+            }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(trendingMedia, key = { it.id }) { media ->
+                        PosterCard(
+                            media = media,
+                            onClick = { onOpenMedia(media) },
+                            modifier = Modifier.width(142.dp)
+                        )
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(title = "New on LEOVONIX")
+            }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(newMedia, key = { it.id }) { media ->
+                        PosterCard(
+                            media = media,
+                            onClick = { onOpenMedia(media) },
+                            modifier = Modifier.width(142.dp)
+                        )
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(16.dp))
+                ExtensionPromo(
+                    extensionCount = store.extensions.size,
+                    onOpenExtensions = onOpenExtensions
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroPager(onOpenMedia: (Media) -> Unit) {
+    if (featuredMedia.isEmpty()) return
+    val pagerState = rememberPagerState(pageCount = { featuredMedia.size })
+
+    LaunchedEffect(pagerState) {
+        while (true) {
+            delay(6500)
+            if (!pagerState.isScrollInProgress) {
+                pagerState.animateScrollToPage((pagerState.currentPage + 1) % featuredMedia.size)
+            }
+        }
+    }
+
+    Column {
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            HeroCard(
+                media = featuredMedia[page],
+                onClick = { onOpenMedia(featuredMedia[page]) }
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(featuredMedia.size) { index ->
+                Box(
+                    modifier = Modifier
+                        .width(if (index == pagerState.currentPage) 18.dp else 6.dp)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (index == pagerState.currentPage) NeonCyan
+                            else Color.White.copy(alpha = 0.22f)
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroCard(media: Media, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = AppPadding)
+            .fillMaxWidth()
+            .height(430.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(CardSurface)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = media.backdropUrl,
+            contentDescription = media.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Midnight.copy(alpha = 0.15f),
+                            Midnight.copy(alpha = 0.96f)
+                        )
+                    )
+                )
+        )
+        RatingPill(
+            rating = media.rating,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(14.dp)
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SourcePill(source = media.source)
+            Text(
+                text = media.title,
+                color = Color.White,
+                style = MaterialTheme.typography.displaySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = media.metaLine,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                text = media.synopsis,
+                color = Color.White.copy(alpha = 0.82f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                NeonButton(
+                    text = "Play now",
+                    onClick = onClick,
+                    icon = Icons.Rounded.PlayArrow
+                )
+                GhostButton(
+                    text = "Details",
+                    onClick = onClick,
+                    icon = Icons.Rounded.Info
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionPromo(extensionCount: Int, onOpenExtensions: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = AppPadding)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(NeonViolet.copy(alpha = 0.34f), CardSurface, CardSurface)
+                )
+            )
+            .border(
+                width = 1.dp,
+                color = NeonViolet.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .clickable(onClick = onOpenExtensions)
+            .padding(18.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(NeonViolet.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Widgets,
+                    contentDescription = null,
+                    tint = NeonViolet,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "$extensionCount extensions installed",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Internet Archive, Stremio addons, and IPTV playlists",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = NeonCyan
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchScreen(
+    catalog: CatalogRepository,
+    onOpenMedia: (Media) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedGenre by rememberSaveable { mutableStateOf("All") }
+    var remoteResults by remember { mutableStateOf<List<Media>>(emptyList()) }
+    var remoteLoading by remember { mutableStateOf(false) }
+    var remoteError by remember { mutableStateOf<String?>(null) }
+    val genres = remember {
+        listOf("All", "Action", "Sci-Fi", "Drama", "Thriller", "Animation", "Comedy", "Mystery", "Documentary")
+    }
+    val demoResults = remember(query, selectedGenre) {
+        demoCatalog.filter { media ->
+            val matchesQuery = query.isBlank() ||
+                media.title.contains(query, ignoreCase = true) ||
+                media.genres.any { it.contains(query, ignoreCase = true) }
+            val matchesGenre = selectedGenre == "All" || selectedGenre in media.genres
+            matchesQuery && matchesGenre
+        }
+    }
+    val results = remember(demoResults, remoteResults, selectedGenre) {
+        (demoResults + remoteResults.filter {
+            selectedGenre == "All" || selectedGenre in it.genres
+        }).distinctBy { it.id }
+    }
+
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            remoteResults = emptyList()
+            remoteLoading = false
+            remoteError = null
+            return@LaunchedEffect
+        }
+        delay(350)
+        remoteLoading = true
+        remoteError = null
+        val outcome = runCatching { catalog.search(trimmed).filter { it.providerId != null } }
+        remoteLoading = false
+        remoteResults = outcome.getOrDefault(emptyList())
+        remoteError = outcome.exceptionOrNull()?.message
+    }
+
+    ScreenBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            BrandTopBar(onSettings = onOpenSettings)
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppPadding),
+                placeholder = { Text("Search movies, genres, extensions", color = TextSecondary) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan)
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = NeonCyan.copy(alpha = 0.6f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.1f),
+                    focusedContainerColor = CardSurface,
+                    unfocusedContainerColor = CardSurface,
+                    cursorColor = NeonCyan,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+            Spacer(Modifier.height(12.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = AppPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(genres) { genre ->
+                    GenreChip(
+                        label = genre,
+                        selected = genre == selectedGenre,
+                        onClick = { selectedGenre = genre }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (remoteLoading) {
+                Row(
+                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = NeonCyan,
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = "Searching extensions…",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else if (remoteError != null && query.length >= 2) {
+                Text(
+                    text = "Extension search failed. Showing local results.",
+                    color = NeonMagenta,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
+                )
+            }
+            if (results.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Rounded.Search,
+                    title = "No results",
+                    message = "Try a different title or genre. Internet Archive and installed addons are searchable too."
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = AppPadding,
+                        end = AppPadding,
+                        top = 12.dp,
+                        bottom = 24.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    items(results, key = { it.id }) { media ->
+                        PosterCard(
+                            media = media,
+                            onClick = { onOpenMedia(media) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    prefs: AppPreferences,
+    onOpenMedia: (Media) -> Unit,
+    onOpenSettings: () -> Unit,
+    onExplore: () -> Unit
+) {
+    val saved = remember(prefs.watchlist) {
+        (demoCatalog + prefs.cachedMedia())
+            .distinctBy { it.id }
+            .filter { prefs.isInWatchlist(it.id) }
+    }
+
+    ScreenBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            BrandTopBar(onSettings = onOpenSettings)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppPadding, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "My List",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${saved.size} saved ${if (saved.size == 1) "title" else "titles"}",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.Bookmark,
+                    contentDescription = null,
+                    tint = NeonCyan
+                )
+            }
+            if (saved.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Rounded.BookmarkBorder,
+                    title = "Your list is empty",
+                    message = "Tap My List on any movie to keep it here for later.",
+                    actionLabel = "Explore movies",
+                    onAction = onExplore
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = AppPadding,
+                        end = AppPadding,
+                        top = 12.dp,
+                        bottom = 24.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    items(saved, key = { it.id }) { media ->
+                        PosterCard(
+                            media = media,
+                            onClick = { onOpenMedia(media) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsScreen(
+    onOpenSettings: () -> Unit,
+    onExplore: () -> Unit
+) {
+    ScreenBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            BrandTopBar(onSettings = onOpenSettings)
+            Text(
+                text = "Downloads",
+                color = TextPrimary,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
+            )
+            EmptyState(
+                icon = Icons.Rounded.Download,
+                title = "No downloads yet",
+                message = "Offline downloads are not enabled yet. Stream any title instantly instead.",
+                actionLabel = "Browse movies",
+                onAction = onExplore
+            )
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = AppPadding)
+                    .fillMaxWidth(),
+                color = CardSurface,
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan)
+                    Text(
+                        text = "Tip: enable Data Saver in Settings to prefer lower bitrate streams on mobile data.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    prefs: AppPreferences,
+    onBack: () -> Unit,
+    onManageExtensions: () -> Unit
+) {
+    var showAudioDialog by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+
+    ScreenBackground {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            item { SimpleTopBar(title = "Settings", onBack = onBack) }
+            item {
+                ProfileCard()
+                Spacer(Modifier.height(20.dp))
+            }
+            item { SettingsSectionTitle("Playback") }
+            item {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = "Autoplay next",
+                    subtitle = "Start the next title automatically",
+                    checked = prefs.autoplayNext,
+                    onCheckedChange = prefs::updateAutoplayNext
+                )
+            }
+            item {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Data saver",
+                    subtitle = "Prefer lower bitrate streams on mobile data",
+                    checked = prefs.dataSaver,
+                    onCheckedChange = prefs::updateDataSaver
+                )
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("Language")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.VolumeUp,
+                    title = "Audio language",
+                    subtitle = languageLabel(prefs.audioLanguage),
+                    onClick = { showAudioDialog = true }
+                )
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Subtitles,
+                    title = "Subtitles",
+                    subtitle = languageLabel(prefs.subtitleLanguage),
+                    onClick = { showSubtitleDialog = true }
+                )
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("Extensions")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Widgets,
+                    title = "Manage extensions",
+                    subtitle = "${builtInExtensions.size} built-in • Internet Archive, HLS, Open Movies",
+                    onClick = onManageExtensions
+                )
+            }
+            if (prefs.watchlist.isNotEmpty()) {
+                item {
+                    SettingsRow(
+                        icon = Icons.Rounded.Delete,
+                        title = "Clear My List",
+                        subtitle = "${prefs.watchlist.size} saved titles",
+                        onClick = prefs::clearWatchlist
+                    )
+                }
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("About")
+            }
+            item { AboutCard() }
+        }
+    }
+
+    if (showAudioDialog) {
+        LanguageDialog(
+            title = "Audio language",
+            options = listOf(
+                "original" to "Original",
+                "en" to "English",
+                "hi" to "हिंदी"
+            ),
+            selected = prefs.audioLanguage,
+            onSelect = prefs::updateAudioLanguage,
+            onDismiss = { showAudioDialog = false }
+        )
+    }
+    if (showSubtitleDialog) {
+        LanguageDialog(
+            title = "Subtitles",
+            options = listOf(
+                "off" to "Off",
+                "en" to "English",
+                "hi" to "हिंदी"
+            ),
+            selected = prefs.subtitleLanguage,
+            onSelect = prefs::updateSubtitleLanguage,
+            onDismiss = { showSubtitleDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ProfileCard() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = AppPadding)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(NeonCyan.copy(alpha = 0.18f), CardSurface, CardSurface)
+                )
+            )
+            .border(1.dp, NeonCyan.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+            .padding(18.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(NeonCyan, NeonViolet))),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "L",
+                    color = Midnight,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Black
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "LEOVONIX Member",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Premium demo • 4K ready",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            SourcePill(source = "Active", accent = SuccessGreen)
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionTitle(title: String) {
+    Text(
+        text = title.uppercase(),
+        color = TextSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        letterSpacing = 1.6.sp,
+        modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = AppPadding, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SettingsIcon(icon)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = TextPrimary, style = MaterialTheme.typography.titleMedium)
+            Text(text = subtitle, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Midnight,
+                checkedTrackColor = NeonCyan,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = ElevatedSurface
+            )
+        )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppPadding, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SettingsIcon(icon)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = TextPrimary, style = MaterialTheme.typography.titleMedium)
+            Text(text = subtitle, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
+    }
+}
+
+@Composable
+private fun SettingsIcon(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.06f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(21.dp))
+    }
+}
+
+@Composable
+private fun AboutCard() {
+    Surface(
+        modifier = Modifier
+            .padding(horizontal = AppPadding)
+            .fillMaxWidth(),
+        color = CardSurface,
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "LEOVONIX 1.0.1",
+                color = TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Jetpack Compose • Media3 • Material 3",
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = "Clean-room demo app. No GPL plugin code is bundled. Sample streams belong to their respective owners.",
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageDialog(
+    title: String,
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = { Text(title) },
+        text = {
+            Column {
+                options.forEach { (code, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelect(code)
+                                onDismiss()
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected == code,
+                            onClick = {
+                                onSelect(code)
+                                onDismiss()
+                            }
+                        )
+                        Text(
+                            text = label,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", color = NeonCyan)
+            }
+        }
+    )
+}
+
+private fun languageLabel(code: String): String = when (code) {
+    "original" -> "Original"
+    "en" -> "English"
+    "hi" -> "हिंदी"
+    "off" -> "Off"
+    else -> code
+}
+
+@Composable
+private fun ExtensionsScreen(
+    store: ExtensionStore,
+    onBack: () -> Unit,
+    onOpenExtension: (ExtensionInfo) -> Unit
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var removeTarget by remember { mutableStateOf<ExtensionInfo?>(null) }
+    val extensions = store.extensions
+    val remoteCount = store.remoteExtensions.size
+
+    ScreenBackground {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item { SimpleTopBar(title = "Extensions", onBack = onBack) }
+            item {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = AppPadding)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(NeonViolet.copy(alpha = 0.3f), CardSurface)
+                            )
+                        )
+                        .padding(18.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(NeonViolet.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Widgets,
+                                contentDescription = null,
+                                tint = NeonViolet,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${extensions.size} extensions • $remoteCount live",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Internet Archive, Stremio addons, and IPTV playlists pull real catalogs.",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+            items(extensions, key = { it.id }) { extension ->
+                ExtensionCard(
+                    extension = extension,
+                    onClick = { onOpenExtension(extension) },
+                    onToggle = if (extension.removable) {
+                        { store.toggle(extension.id) }
+                    } else {
+                        null
+                    },
+                    onRemove = if (extension.removable) {
+                        { removeTarget = extension }
+                    } else {
+                        null
+                    }
+                )
+            }
+            item {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = AppPadding)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(CardSurface)
+                        .border(1.dp, NeonCyan.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Add a real source",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Install a Stremio addon with a manifest URL, or load an M3U / M3U8 IPTV playlist.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    NeonButton(
+                        text = "Add extension",
+                        onClick = { showAddDialog = true },
+                        icon = Icons.Rounded.Add
+                    )
+                }
+            }
+            item {
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = AppPadding)
+                        .fillMaxWidth(),
+                    color = CardSurface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Info, contentDescription = null, tint = TextSecondary)
+                        Column {
+                            Text(
+                                text = "How pulling works",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Catalogs are fetched live. Internet Archive streams public-domain films; addons and playlists must expose direct HTTP streams.",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AddExtensionDialog(
+            store = store,
+            onDismiss = { showAddDialog = false }
+        )
+    }
+
+    removeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            title = { Text("Remove ${target.name}?") },
+            text = { Text("This extension will be removed from the app. You can add it again later.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.remove(target.id)
+                    removeTarget = null
+                }) {
+                    Text("Remove", color = NeonMagenta)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddExtensionDialog(
+    store: ExtensionStore,
+    onDismiss: () -> Unit
+) {
+    var kind by remember { mutableStateOf(ExtensionKind.STREMIO) }
+    var url by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = { if (!loading) onDismiss() },
+        title = { Text("Add extension") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (kind == ExtensionKind.STREMIO) {
+                        "Paste a Stremio addon manifest URL. The addon must expose a catalog and direct HTTP streams."
+                    } else {
+                        "Paste an M3U or M3U8 playlist URL. Channels are loaded live from the playlist."
+                    },
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GenreChip(
+                        label = "Stremio addon",
+                        selected = kind == ExtensionKind.STREMIO,
+                        onClick = { kind = ExtensionKind.STREMIO; error = null }
+                    )
+                    GenreChip(
+                        label = "M3U / IPTV",
+                        selected = kind == ExtensionKind.M3U,
+                        onClick = { kind = ExtensionKind.M3U; error = null }
+                    )
+                }
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = {
+                        url = it
+                        error = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            if (kind == ExtensionKind.STREMIO) "Manifest URL" else "Playlist URL",
+                            color = TextSecondary
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            if (kind == ExtensionKind.STREMIO) "https://addon.example.com/manifest.json" else "https://example.com/playlist.m3u",
+                            color = TextSecondary.copy(alpha = 0.6f)
+                        )
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonCyan.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.1f),
+                        focusedContainerColor = CardSurface,
+                        unfocusedContainerColor = CardSurface,
+                        cursorColor = NeonCyan,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+                if (loading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = NeonCyan,
+                            strokeWidth = 2.dp
+                        )
+                        Text("Connecting…", color = TextSecondary)
+                    }
+                }
+                error?.let {
+                    Text(
+                        text = it,
+                        color = NeonMagenta,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !loading && url.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        loading = true
+                        error = null
+                        val result = if (kind == ExtensionKind.STREMIO) {
+                            store.addStremio(url)
+                        } else {
+                            store.addM3u(url)
+                        }
+                        loading = false
+                        result.onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Could not add extension" }
+                    }
+                }
+            ) {
+                Text(if (loading) "Adding…" else "Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !loading) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ExtensionCard(
+    extension: ExtensionInfo,
+    onClick: () -> Unit,
+    onToggle: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null
+) {
+    val accent = Color(extension.accent)
+    val staticItems = remember(extension.id) { mediaForExtension(extension).size }
+    val countLabel = when (extension.kind) {
+        ExtensionKind.BUILT_IN -> "$staticItems titles"
+        ExtensionKind.INTERNET_ARCHIVE -> "Live catalog"
+        ExtensionKind.STREMIO -> "Stremio addon"
+        ExtensionKind.M3U -> "IPTV playlist"
+    }
+
+    Box(
+        modifier = Modifier
+            .padding(horizontal = AppPadding)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0.16f), CardSurface, CardSurface)
+                )
+            )
+            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .padding(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = extensionIcon(extension.icon),
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = extension.name,
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "v${extension.version} • ${extension.author}",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = accent)
+            }
+            Text(
+                text = extension.description,
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SourcePill(source = countLabel, accent = accent)
+                SourcePill(
+                    source = if (extension.enabled) "Enabled" else "Disabled",
+                    accent = if (extension.enabled) SuccessGreen else TextSecondary
+                )
+                Spacer(Modifier.weight(1f))
+                if (onToggle != null) {
+                    Switch(
+                        checked = extension.enabled,
+                        onCheckedChange = { onToggle() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Midnight,
+                            checkedTrackColor = NeonCyan,
+                            uncheckedThumbColor = TextSecondary,
+                            uncheckedTrackColor = CardSurface
+                        )
+                    )
+                }
+                if (onRemove != null) {
+                    IconButton(onClick = onRemove) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = "Remove ${extension.name}",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun extensionIcon(name: String): ImageVector = when (name) {
+    "movie" -> Icons.Rounded.Movie
+    "public" -> Icons.Rounded.Public
+    "live" -> Icons.Rounded.LiveTv
+    "archive" -> Icons.Rounded.Public
+    else -> Icons.Rounded.Widgets
+}
+
+@Composable
+private fun ExtensionDetailScreen(
+    extension: ExtensionInfo,
+    catalog: CatalogRepository,
+    onBack: () -> Unit,
+    onOpenMedia: (Media) -> Unit
+) {
+    val accent = Color(extension.accent)
+    var items by remember(extension.id) { mutableStateOf(mediaForExtension(extension)) }
+    var loading by remember(extension.id) { mutableStateOf(extension.kind != ExtensionKind.BUILT_IN) }
+    var error by remember(extension.id) { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(extension.id, reloadKey) {
+        if (extension.kind == ExtensionKind.BUILT_IN) {
+            items = mediaForExtension(extension)
+            loading = false
+            error = null
+            return@LaunchedEffect
+        }
+        loading = true
+        error = null
+        val outcome = runCatching { catalog.loadExtension(extension) }
+        items = outcome.getOrDefault(emptyList())
+        error = outcome.exceptionOrNull()?.message
+        loading = false
+    }
+
+    ScreenBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SimpleTopBar(
+                title = extension.name,
+                onBack = onBack,
+                trailing = {
+                    if (extension.kind != ExtensionKind.BUILT_IN) {
+                        Text(
+                            text = "Refresh",
+                            color = NeonCyan,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { reloadKey++ }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppPadding, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = extensionIcon(extension.icon),
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = extension.description,
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (loading) "Pulling live catalog…" else "${items.size} titles • v${extension.version}",
+                        color = accent,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+            when {
+                loading -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = NeonCyan)
+                        Spacer(Modifier.height(12.dp))
+                        Text("Fetching from ${extension.name}…", color = TextSecondary)
+                    }
+                }
+
+                error != null -> {
+                    EmptyState(
+                        icon = Icons.Rounded.Widgets,
+                        title = "Could not load",
+                        message = error ?: "The extension did not return a catalog.",
+                        actionLabel = "Retry",
+                        onAction = { reloadKey++ }
+                    )
+                }
+
+                items.isEmpty() -> {
+                    EmptyState(
+                        icon = Icons.Rounded.Widgets,
+                        title = "No titles",
+                        message = "This extension has no catalog entries yet."
+                    )
+                }
+
+                else -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            start = AppPadding,
+                            end = AppPadding,
+                            top = 12.dp,
+                            bottom = 24.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        items(items, key = { it.id }) { media ->
+                            PosterCard(
+                                media = media,
+                                onClick = { onOpenMedia(media) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailScreen(
+    media: Media,
+    prefs: AppPreferences,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onOpenMedia: (Media) -> Unit
+) {
+    val inList = prefs.isInWatchlist(media.id)
+    val related = remember(media.id) {
+        (demoCatalog + MediaRegistry.bySource(media.source))
+            .distinctBy { it.id }
+            .filter { it.source == media.source && it.id != media.id }
+            .take(8)
+    }
+
+    ScreenBackground {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(430.dp)
+                ) {
+                    AsyncImage(
+                        model = media.backdropUrl,
+                        contentDescription = media.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Midnight.copy(alpha = 0.35f),
+                                        Color.Transparent,
+                                        Midnight
+                                    )
+                                )
+                            )
+                    )
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(10.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SourcePill(source = media.source)
+                        Text(
+                            text = media.title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.displaySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            RatingPill(rating = media.rating)
+                            Text(
+                                text = media.metaLine,
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    NeonButton(
+                        text = "Play now",
+                        onClick = {
+                            prefs.cacheMedia(media)
+                            onPlay()
+                        },
+                        icon = Icons.Rounded.PlayArrow,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GhostButton(
+                        text = if (inList) "In My List" else "My List",
+                        onClick = {
+                            if (inList) {
+                                prefs.toggleWatchlist(media.id)
+                                prefs.uncacheMedia(media.id)
+                            } else {
+                                prefs.cacheMedia(media)
+                                prefs.toggleWatchlist(media.id)
+                            }
+                        },
+                        icon = if (inList) Icons.Rounded.Check else Icons.Rounded.BookmarkBorder
+                    )
+                }
+            }
+            item {
+                Text(
+                    text = media.synopsis,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = AppPadding)
+                )
+            }
+            if (media.needsResolution) {
+                item {
+                    Text(
+                        text = "Stream will be resolved from ${media.source} when you press Play.",
+                        color = NeonCyan.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
+                    )
+                }
+            }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(media.genres) { genre ->
+                        GenreChip(label = genre, selected = false, onClick = {})
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    InfoStat("Year", media.year.toString(), Modifier.weight(1f))
+                    InfoStat("Duration", media.durationLabel, Modifier.weight(1f))
+                    InfoStat("Rating", String.format(java.util.Locale.US, "%.1f", media.rating), Modifier.weight(1f))
+                }
+            }
+            if (related.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(26.dp))
+                    SectionHeader(title = "More Like This")
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(related, key = { it.id }) { item ->
+                            PosterCard(
+                                media = item,
+                                onClick = { onOpenMedia(item) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = CardSurface,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label.uppercase(),
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                text = value,
+                color = TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotFoundScreen(onBack: () -> Unit) {
+    ScreenBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SimpleTopBar(title = "Not found", onBack = onBack)
+            EmptyState(
+                icon = Icons.Rounded.Search,
+                title = "Title unavailable",
+                message = "This item is not in the current catalog."
+            )
+        }
+    }
+}

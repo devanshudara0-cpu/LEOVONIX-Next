@@ -1,0 +1,166 @@
+package com.leovonix.app.data
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+class AppPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("leovonix_prefs", Context.MODE_PRIVATE)
+
+    init {
+        cachedMedia().forEach(MediaRegistry::register)
+    }
+
+    var audioLanguage by mutableStateOf(prefs.getString(KEY_AUDIO, "original") ?: "original")
+        private set
+
+    var subtitleLanguage by mutableStateOf(prefs.getString(KEY_SUBTITLE, "off") ?: "off")
+        private set
+
+    var autoplayNext by mutableStateOf(prefs.getBoolean(KEY_AUTOPLAY, true))
+        private set
+
+    var dataSaver by mutableStateOf(prefs.getBoolean(KEY_DATA_SAVER, false))
+        private set
+
+    var watchlist by mutableStateOf(
+        (prefs.getStringSet(KEY_WATCHLIST, emptySet()) ?: emptySet()).toSet()
+    )
+        private set
+
+    var progressRevision by mutableIntStateOf(0)
+        private set
+
+    fun updateAudioLanguage(language: String) {
+        audioLanguage = language
+        prefs.edit().putString(KEY_AUDIO, language).apply()
+    }
+
+    fun updateSubtitleLanguage(language: String) {
+        subtitleLanguage = language
+        prefs.edit().putString(KEY_SUBTITLE, language).apply()
+    }
+
+    fun updateAutoplayNext(enabled: Boolean) {
+        autoplayNext = enabled
+        prefs.edit().putBoolean(KEY_AUTOPLAY, enabled).apply()
+    }
+
+    fun updateDataSaver(enabled: Boolean) {
+        dataSaver = enabled
+        prefs.edit().putBoolean(KEY_DATA_SAVER, enabled).apply()
+    }
+
+    fun toggleWatchlist(id: String) {
+        watchlist = if (id in watchlist) watchlist - id else watchlist + id
+        prefs.edit().putStringSet(KEY_WATCHLIST, watchlist).apply()
+    }
+
+    fun isInWatchlist(id: String): Boolean = id in watchlist
+
+    fun clearWatchlist() {
+        watchlist = emptySet()
+        prefs.edit().remove(KEY_WATCHLIST).apply()
+    }
+
+    fun cacheMedia(media: Media) {
+        MediaRegistry.register(media)
+        val current = cachedMedia().filterNot { it.id == media.id } + media
+        val array = JSONArray()
+        current.forEach { array.put(mediaToJson(it)) }
+        prefs.edit().putString(KEY_CACHED_MEDIA, array.toString()).apply()
+    }
+
+    fun uncacheMedia(id: String) {
+        val current = cachedMedia().filterNot { it.id == id }
+        val array = JSONArray()
+        current.forEach { array.put(mediaToJson(it)) }
+        prefs.edit().putString(KEY_CACHED_MEDIA, array.toString()).apply()
+    }
+
+    fun cachedMedia(): List<Media> {
+        val raw = prefs.getString(KEY_CACHED_MEDIA, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    add(jsonToMedia(item))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveProgress(id: String, positionMs: Long, durationMs: Long) {
+        if (durationMs <= 0L) return
+        prefs.edit()
+            .putLong("progress_$id", positionMs.coerceAtLeast(0L))
+            .putLong("duration_$id", durationMs)
+            .apply()
+        progressRevision++
+    }
+
+    fun progressFor(id: String): Float {
+        val position = prefs.getLong("progress_$id", 0L)
+        val duration = prefs.getLong("duration_$id", 0L)
+        if (duration <= 0L) return 0f
+        return (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun mediaToJson(media: Media): JSONObject = JSONObject().apply {
+        put("id", media.id)
+        put("title", media.title)
+        put("year", media.year)
+        put("rating", media.rating)
+        put("durationMinutes", media.durationMinutes)
+        put("genres", JSONArray(media.genres))
+        put("synopsis", media.synopsis)
+        put("posterUrl", media.posterUrl)
+        put("backdropUrl", media.backdropUrl)
+        put("videoUrl", media.videoUrl)
+        put("source", media.source)
+        put("isNew", media.isNew)
+        put("isLive", media.isLive)
+        put("providerId", media.providerId.orEmpty())
+        put("providerItemId", media.providerItemId.orEmpty())
+    }
+
+    private fun jsonToMedia(item: JSONObject): Media {
+        val genresJson = item.optJSONArray("genres") ?: JSONArray()
+        val genres = buildList {
+            for (index in 0 until genresJson.length()) {
+                genresJson.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+        return Media(
+            id = item.optString("id"),
+            title = item.optString("title", "Untitled"),
+            year = item.optInt("year", 0),
+            rating = item.optDouble("rating", 7.0),
+            durationMinutes = item.optInt("durationMinutes", 0),
+            genres = genres,
+            synopsis = item.optString("synopsis"),
+            posterUrl = item.optString("posterUrl"),
+            backdropUrl = item.optString("backdropUrl"),
+            videoUrl = item.optString("videoUrl"),
+            source = item.optString("source", "Extension"),
+            isNew = item.optBoolean("isNew", false),
+            isLive = item.optBoolean("isLive", false),
+            providerId = item.optString("providerId").ifBlank { null },
+            providerItemId = item.optString("providerItemId").ifBlank { null }
+        )
+    }
+
+    private companion object {
+        const val KEY_AUDIO = "audio_language"
+        const val KEY_SUBTITLE = "subtitle_language"
+        const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_DATA_SAVER = "data_saver"
+        const val KEY_WATCHLIST = "watchlist"
+        const val KEY_CACHED_MEDIA = "cached_media"
+    }
+}

@@ -122,6 +122,8 @@ fun PlayerScreen(
     }
 
     val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val activity = remember(context) { context.findActivity() }
     val window = activity?.window
     val audioManager = remember(context) {

@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
@@ -14,6 +15,10 @@ import com.leovonix.app.ui.LeoVoniXTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        )
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -40,9 +45,10 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay
         }
-        val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.apply {
-            preferredDisplayModeId = bestMode.modeId
-        }
+        val modes = display?.supportedModes ?: return
+        val bestMode = modes.maxByOrNull { it.refreshRate } ?: return
+        val params = window.attributes
+        params.preferredDisplayModeId = bestMode.modeId
+        window.attributes = params
     }
 }

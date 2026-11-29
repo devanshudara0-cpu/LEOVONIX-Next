@@ -22,32 +22,58 @@ class CatalogRepository(private val store: ExtensionStore) {
         ExtensionKind.M3U -> M3uProvider.search(extension, query)
     }
 
-    suspend fun search(query: String): List<Media> {
+    suspend fun search(query: String): List<Media> = coroutineScope {
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return demoCatalog
+        if (trimmed.isBlank()) return@coroutineScope demoCatalog
         val local = demoCatalog.filter { it.matches(trimmed) }
-        val remote = coroutineScope {
-            store.remoteExtensions.map { extension ->
-                async {
-                    runCatching { searchExtension(extension, trimmed) }.getOrDefault(emptyList())
-                }
-            }.awaitAll().flatten()
+        val hindDeferred = async { runCatching { HindMoviezScraper.search(trimmed) }.getOrDefault(emptyList()) }
+        val hdhubDeferred = async { runCatching { HDHub4uScraper.search(trimmed) }.getOrDefault(emptyList()) }
+        val remoteDeferred = store.remoteExtensions.map { extension ->
+            async {
+                runCatching { searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+            }
         }
-        val result = (local + remote).distinctBy { it.id }
+        val remote = remoteDeferred.awaitAll().flatten()
+        val result = (local + hindDeferred.await() + hdhubDeferred.await() + remote).distinctBy { it.id }
         MediaRegistry.register(result)
-        return result
+        result
     }
 
     suspend fun resolve(media: Media): String? {
         if (media.videoUrl.isNotBlank()) return media.videoUrl
-        val providerId = media.providerId?.takeIf { it.isNotBlank() } ?: return null
-        val extension = store.extensionById(providerId) ?: return null
-        val url = when (extension.kind) {
-            ExtensionKind.BUILT_IN -> media.videoUrl.takeIf { it.isNotBlank() }
-            ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.resolve(media)
-            ExtensionKind.STREMIO -> StremioProvider.resolve(extension, media)
-            ExtensionKind.M3U -> media.videoUrl.takeIf { it.isNotBlank() }
+
+        // 1. If media has HindMoviez page URL, resolve directly
+        if (media.providerId == "hindmoviez" && !media.providerItemId.isNullOrBlank()) {
+            val stream = HindMoviezScraper.resolveStream(media.providerItemId)
+            if (!stream.isNullOrBlank()) {
+                MediaRegistry.updateVideoUrl(media.id, stream)
+                return stream
+            }
         }
+
+        // 2. Query extension if configured
+        val providerId = media.providerId?.takeIf { it.isNotBlank() }
+        val extension = if (providerId != null) store.extensionById(providerId) else null
+        var url: String? = null
+        if (extension != null) {
+            url = when (extension.kind) {
+                ExtensionKind.BUILT_IN -> media.videoUrl.takeIf { it.isNotBlank() }
+                ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.resolve(media)
+                ExtensionKind.STREMIO -> StremioProvider.resolve(extension, media)
+                ExtensionKind.M3U -> media.videoUrl.takeIf { it.isNotBlank() }
+            }
+        }
+
+        // 3. Smart Parallel Fallback: Search HindMoviez by title if stream still empty
+        if (url.isNullOrBlank()) {
+            val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
+            val matches = runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
+            val target = matches.firstOrNull { !it.providerItemId.isNullOrBlank() }
+            if (target != null) {
+                url = HindMoviezScraper.resolveStream(target.providerItemId!!)
+            }
+        }
+
         if (!url.isNullOrBlank()) MediaRegistry.updateVideoUrl(media.id, url)
         return url
     }

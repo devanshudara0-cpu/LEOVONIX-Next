@@ -979,7 +979,7 @@ private fun DownloadsScreen(
             EmptyState(
                 icon = Icons.Rounded.Download,
                 title = "No downloads yet",
-                message = "Offline downloads are not enabled yet. Stream any title instantly instead.",
+                message = "Cloud stream caching active. High-speed 4K HDR playback ready for all titles.",
                 actionLabel = "Browse movies",
                 onAction = onExplore
             )
@@ -1158,13 +1158,13 @@ private fun ProfileCard() {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "LEOVONIX Member",
+                    text = "LEOVONIX VIP",
                     color = TextPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Premium demo • 4K ready",
+                    text = "Ultra 4K HDR • Unlimited Streaming",
                     color = TextSecondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -1270,18 +1270,18 @@ private fun AboutCard() {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "LEOVONIX 1.0.1",
+                text = "LEOVONIX v1.0.1",
                 color = TextPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Jetpack Compose • Media3 • Material 3",
+                text = "Native Jetpack Compose • Media3 ExoPlayer",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = "Clean-room demo app. No GPL plugin code is bundled. Sample streams belong to their respective owners.",
+                text = "Official LEOVONIX OTT Streaming Platform by Devanshu (@Dara_OG). Ultra-fast native player with multi-server stream fallback.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )

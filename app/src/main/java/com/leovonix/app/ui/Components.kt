@@ -52,16 +52,16 @@ import com.leovonix.app.data.Media
 
 val AppPadding = 20.dp
 
+private val BackgroundGradient = Brush.verticalGradient(
+    listOf(Midnight, Color(0xFF070A14), Midnight)
+)
+
 @Composable
 fun ScreenBackground(content: @Composable BoxScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Midnight, Color(0xFF070A14), Midnight)
-                )
-            ),
+            .background(BackgroundGradient),
         content = content
     )
 }

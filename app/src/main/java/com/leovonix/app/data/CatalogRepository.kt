@@ -6,11 +6,16 @@ import kotlinx.coroutines.coroutineScope
 
 class CatalogRepository(private val store: ExtensionStore) {
 
-    suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.kind) {
-        ExtensionKind.BUILT_IN -> mediaForExtension(extension)
-        ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.home()
-        ExtensionKind.STREMIO -> StremioProvider.home(extension)
-        ExtensionKind.M3U -> M3uProvider.load(extension)
+    suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.id) {
+        "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
+        "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
+        "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
+        else -> when (extension.kind) {
+            ExtensionKind.BUILT_IN -> mediaForExtension(extension)
+            ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.home()
+            ExtensionKind.STREMIO -> StremioProvider.home(extension)
+            ExtensionKind.M3U -> M3uProvider.load(extension)
+        }
     }
 
     suspend fun loadExtension(extension: ExtensionInfo): List<Media> = home(extension)
@@ -56,21 +61,37 @@ class CatalogRepository(private val store: ExtensionStore) {
         }
         val ytDeferred = async { runCatching { YouTubeScraper.search(trimmed) }.getOrDefault(emptyList()) }
 
-        val remoteDeferred = store.remoteExtensions.flatMap { extension ->
-            queries.map { q ->
-                async { runCatching { searchExtension(extension, q) }.getOrDefault(emptyList()) }
+        val remoteDeferred = store.remoteExtensions
+            .filter { it.id != "internet-archive" && it.id != "leovonix-iptv" && it.id != "hindmoviez" && it.id != "hdhub4u" && it.id != "youtube" }
+            .flatMap { extension ->
+                queries.map { q ->
+                    async { runCatching { searchExtension(extension, q) }.getOrDefault(emptyList()) }
+                }
             }
-        }
 
         val hindResults = hindDeferred.awaitAll().flatten()
         val hdhubResults = hdhubDeferred.awaitAll().flatten()
         val ytResults = ytDeferred.await()
         val remoteResults = remoteDeferred.awaitAll().flatten()
 
-        val all = (local + hindResults + hdhubResults + remoteResults + ytResults).distinctBy { it.id }
+        val all = (local + hindResults + hdhubResults + remoteResults + ytResults)
+            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+
+        // Deduplicate similar titles across sources (e.g. 5 identical releases from Cinemeta)
+        val deduplicated = all
+            .groupBy { it.title.lowercase().replace(Regex("""\b(19\d\d|20\d\d)\b"""), "").replace(Regex("[^a-z0-9]"), "").trim() }
+            .mapValues { (_, group) ->
+                group.maxByOrNull {
+                    (if (it.source == "HindMoviez" || it.source == "HDHub4u") 50 else 0) +
+                    (if (it.videoUrl.isNotBlank()) 30 else 0) +
+                    it.year
+                } ?: group.first()
+            }
+            .values
+            .toList()
 
         // Rank results: exact match / contains query title first
-        val sorted = all.sortedByDescending { media ->
+        val sorted = deduplicated.sortedByDescending { media ->
             var score = 0
             val lowerTitle = media.title.lowercase()
             val lowerQ = trimmed.lowercase()
@@ -124,7 +145,13 @@ class CatalogRepository(private val store: ExtensionStore) {
 
         // 4. Smart Fallback: Search HindMoviez then HDHub4u by clean title
         if (url.isNullOrBlank()) {
-            val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
+            val cleanTitle = media.title
+                .substringBefore(":")
+                .substringBefore("-")
+                .substringBefore("Season")
+                .substringBefore("Episode")
+                .replace(Regex("""\b(19\d\d|20\d\d)\b"""), "")
+                .trim()
             val hindMatches = runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
             val hindTarget = hindMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
             if (hindTarget != null) {
@@ -133,7 +160,13 @@ class CatalogRepository(private val store: ExtensionStore) {
         }
 
         if (url.isNullOrBlank()) {
-            val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
+            val cleanTitle = media.title
+                .substringBefore(":")
+                .substringBefore("-")
+                .substringBefore("Season")
+                .substringBefore("Episode")
+                .replace(Regex("""\b(19\d\d|20\d\d)\b"""), "")
+                .trim()
             val hdhubMatches = runCatching { HDHub4uScraper.search(cleanTitle) }.getOrDefault(emptyList())
             val hdhubTarget = hdhubMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
             if (hdhubTarget != null) {

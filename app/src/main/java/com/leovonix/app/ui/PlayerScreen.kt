@@ -114,6 +114,13 @@ fun PlayerScreen(
     catalog: CatalogRepository,
     onBack: () -> Unit
 ) {
+    val isYouTube = media.source == "YouTube" || media.id.startsWith("yt:") ||
+        media.videoUrl.contains("youtube.com") || media.videoUrl.contains("youtu.be")
+    if (isYouTube) {
+        YouTubePlayer(media = media, onBack = onBack)
+        return
+    }
+
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val window = activity?.window
@@ -223,15 +230,6 @@ fun PlayerScreen(
         resolving = true
         error = null
         isBuffering = true
-
-        if (media.source == "YouTube" || media.videoUrl.contains("youtube.com") || media.videoUrl.contains("youtu.be")) {
-            runCatching {
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(media.videoUrl))
-                context.startActivity(intent)
-            }
-            onBack()
-            return@LaunchedEffect
-        }
 
         val url = runCatching {
             if (media.videoUrl.isNotBlank() && quality == "Auto") media.videoUrl
@@ -909,3 +907,99 @@ private fun Context.findActivity(): Activity? {
     }
     return null
 }
+
+@Composable
+private fun YouTubePlayer(
+    media: Media,
+    onBack: () -> Unit
+) {
+    val videoId = remember(media) {
+        media.providerItemId?.takeIf { it.isNotBlank() }
+            ?: if (media.id.startsWith("yt:")) media.id.removePrefix("yt:")
+            else if (media.videoUrl.contains("v=")) media.videoUrl.substringAfter("v=").substringBefore("&")
+            else media.videoUrl.substringAfterLast("/").substringBefore("?")
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                android.webkit.WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    webChromeClient = android.webkit.WebChromeClient()
+                    webViewClient = android.webkit.WebViewClient()
+                    val embedHtml = """
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                          <style>
+                            * { margin: 0; padding: 0; box-sizing: border-box; background: #000; }
+                            html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+                            iframe { width: 100vw; height: 100vh; border: none; }
+                          </style>
+                        </head>
+                        <body>
+                          <iframe src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&controls=1&rel=0&modestbranding=1&playsinline=1"
+                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                  allowfullscreen>
+                          </iframe>
+                        </body>
+                        </html>
+                    """.trimIndent()
+                    loadDataWithBaseURL("https://www.youtube-nocookie.com", embedHtml, "text/html", "UTF-8", null)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+            ) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = media.title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "YouTube Player • In-App",
+                    color = NeonCyan,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
+

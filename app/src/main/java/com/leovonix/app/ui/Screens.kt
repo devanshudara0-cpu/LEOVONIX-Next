@@ -353,6 +353,7 @@ private fun HomeScreen(
                     LiveSection(
                         extension = extension,
                         items = runCatching { catalog.home(extension) }.getOrDefault(emptyList())
+                            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
                     )
                 }
             }.awaitAll()
@@ -612,7 +613,7 @@ private fun HeroCard(media: Media, onClick: () -> Unit) {
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = media.backdropUrl,
+            model = media.backdropUrl.ifBlank { media.posterUrl },
             contentDescription = media.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -788,7 +789,9 @@ private fun SearchScreen(
         } else {
             (demoResults + remoteResults).distinctBy { it.id }
         }
-        baseList.filter { matchesFilter(it, selectedGenre) }
+        baseList
+            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+            .filter { matchesFilter(it, selectedGenre) }
     }
 
     LaunchedEffect(query) {
@@ -802,10 +805,11 @@ private fun SearchScreen(
         delay(350)
         remoteLoading = true
         remoteError = null
-        val outcome = runCatching { catalog.search(trimmed).filter { it.providerId != null } }
+        val outcome = runCatching { catalog.search(trimmed) }
         remoteLoading = false
-        remoteResults = outcome.getOrDefault(emptyList())
-        remoteError = outcome.exceptionOrNull()?.message
+        remoteResults = outcome.getOrDefault(emptyList()).filter {
+            it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos")
+        }
     }
 
     ScreenBackground {
@@ -2192,17 +2196,10 @@ private fun DetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NeonButton(
-                        text = if (media.source == "YouTube") "Watch on YouTube" else "Play now",
+                        text = "Play now",
                         onClick = {
-                            if (media.source == "YouTube" || media.videoUrl.contains("youtube.com")) {
-                                runCatching {
-                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(media.videoUrl))
-                                    context.startActivity(intent)
-                                }
-                            } else {
-                                prefs.cacheMedia(media)
-                                onPlay()
-                            }
+                            prefs.cacheMedia(media)
+                            onPlay()
                         },
                         icon = Icons.Rounded.PlayArrow,
                         modifier = Modifier.weight(1f)

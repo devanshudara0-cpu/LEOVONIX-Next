@@ -12,7 +12,7 @@ object HindMoviezScraper {
         val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }.getOrNull() ?: return@withContext emptyList()
         val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
         val list = mutableListOf<Media>()
-        val tokens = query.lowercase().split(" ", "-", "_", "+").map { it.trim() }.filter { it.length >= 3 }
+        val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
         for (art in articles) {
             val content = art.value
@@ -20,11 +20,12 @@ object HindMoviezScraper {
             val titleMatch = Regex("""class="entry-title-link"[^>]*>([^<]+)</a>""").find(content)?.groupValues?.get(1)
                 ?: Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
                 ?: continue
-            
-            // Relevance filter: must match at least one token if query is long enough
-            if (tokens.isNotEmpty() && !tokens.any { token -> titleMatch.contains(token, ignoreCase = true) }) {
-                continue
+
+            val titleWords = titleMatch.lowercase().split(Regex("[^a-z0-9]+"))
+            val matches = tokens.any { token ->
+                titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
             }
+            if (tokens.isNotEmpty() && !matches) continue
 
             val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
             list += Media(
@@ -35,7 +36,7 @@ object HindMoviezScraper {
                 durationMinutes = 0,
                 genres = listOf("Hindi", "Movies"),
                 synopsis = "Stream directly from HindMoviez server.",
-                posterUrl = img.ifBlank { "https://images.metahub.space/poster/medium/tt27510174/img" },
+                posterUrl = img.ifBlank { "https://upload.wikimedia.org/wikipedia/en/a/a1/Stree_2.jpg" },
                 backdropUrl = img,
                 videoUrl = "",
                 source = "HindMoviez",
@@ -49,8 +50,42 @@ object HindMoviezScraper {
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
             val postHtml = Network.getText(pageUrl, mapOf("Referer" to domain))
-            
-            // Find all candidate links and parse quality labels before them
+
+            // 1. Check for mvlink.blog (web series / episode list)
+            val mvlinks = Regex("""href="([^"]*(?:mvlink\.blog/web/\d+|mvlink\.blog/\d+))"""").findAll(postHtml).map { it.groupValues[1] }.toList()
+            if (mvlinks.isNotEmpty()) {
+                var targetMv = mvlinks.first()
+                for (mv in mvlinks) {
+                    val start = maxOf(0, postHtml.indexOf(mv) - 300)
+                    val snip = postHtml.substring(start, postHtml.indexOf(mv)).lowercase()
+                    if (preferredQuality.lowercase() in snip) {
+                        targetMv = mv
+                        break
+                    }
+                }
+                val mvHtml = Network.getText(targetMv, mapOf("Referer" to pageUrl))
+                val hshares = Regex("""href="([^"]*hshare\.lol/\?id=[^"]+)"""").findAll(mvHtml).map { it.groupValues[1] }.toList()
+                val targetHshare = hshares.firstOrNull { it.contains(preferredQuality, ignoreCase = true) } ?: hshares.firstOrNull()
+                if (targetHshare != null) {
+                    val hsHtml = Network.getText(targetHshare, mapOf("Referer" to targetMv))
+                    val hcloud = Regex("""href="([^"]*hcloud\.ink/redirect\.php\?url=[^"]+)"""").find(hsHtml)?.groupValues?.get(1)
+                    if (hcloud != null) {
+                        val cleanHcloud = hcloud.replace("&amp;", "&")
+                        val hcHtml = Network.getText(cleanHcloud, mapOf("Referer" to targetHshare))
+                        val worker = Regex("""href="([^"]*workers\.dev/\?[^"]+)"""").find(hcHtml)?.groupValues?.get(1)
+                        if (worker != null) {
+                            return@runCatching worker.replace("&amp;", "&")
+                        }
+                    }
+                    val gdshine = Regex("""href="([^"]*gdshine\.org/s/[a-zA-Z0-9_-]+)"""").find(hsHtml)?.groupValues?.get(1)
+                    if (gdshine != null) {
+                        val resolved = resolveGdshine(gdshine)
+                        if (!resolved.isNullOrBlank()) return@runCatching resolved
+                    }
+                }
+            }
+
+            // 2. Check for joshapp (movies)
             val candidates = mutableListOf<Pair<String, String>>()
             val matches = Regex("""href="([^"]*(?:links\.joshapp\.blog/\d+|joshapp\.blog/\d+))"""").findAll(postHtml)
             for (m in matches) {
@@ -72,57 +107,67 @@ object HindMoviezScraper {
                 ?: candidates.firstOrNull { it.first == "720p" }?.second
                 ?: candidates.lastOrNull()?.second
                 ?: Regex("""https?://links\.joshapp\.blog/\d+""").find(postHtml)?.value
-                ?: return@runCatching null
 
-            val joshHtml = Network.getText(targetJosh, mapOf("Referer" to pageUrl))
-            val boldb = Regex("""https?://boldb\.site/\?id=[^"'\s<>]+""").find(joshHtml)?.value
-                ?: return@runCatching null
-
-            val boldHtml = Network.getText(boldb, mapOf("Referer" to targetJosh))
-            val gdshine = Regex("""https?://gdshine\.org/s/[a-zA-Z0-9_-]+""").find(boldHtml)?.value
-            if (gdshine != null) {
-                val shortId = gdshine.trimEnd('/').substringAfterLast('/')
-                val infoJsonStr = Network.getText("https://gdshine.org/api/files/s/$shortId", mapOf("Referer" to gdshine))
-                val fileId = Regex(""""id"\s*:\s*"([^"]+)"""").find(infoJsonStr)?.groupValues?.get(1)
-                if (!fileId.isNullOrBlank()) {
-                    val workerJsonStr = Network.postJson(
-                        "https://gdshine.org/api/downloads/$fileId/via-worker",
-                        "{}",
-                        mapOf("Referer" to gdshine, "Content-Type" to "application/json")
-                    )
-                    val copyUrl = Regex(""""copyUrl"\s*:\s*"([^"]+)"""").find(workerJsonStr)?.groupValues?.get(1)
-                        ?: Regex(""""streamUrl"\s*:\s*"([^"]+)"""").find(workerJsonStr)?.groupValues?.get(1)
-                    if (!copyUrl.isNullOrBlank()) {
-                        return@runCatching copyUrl.replace("\\/", "/")
+            if (targetJosh != null) {
+                val joshHtml = Network.getText(targetJosh, mapOf("Referer" to pageUrl))
+                val boldb = Regex("""https?://boldb\.site/\?id=[^"'\s<>]+""").find(joshHtml)?.value
+                if (boldb != null) {
+                    val boldHtml = Network.getText(boldb, mapOf("Referer" to targetJosh))
+                    val gdshine = Regex("""https?://gdshine\.org/s/[a-zA-Z0-9_-]+""").find(boldHtml)?.value
+                    if (gdshine != null) {
+                        val resolved = resolveGdshine(gdshine)
+                        if (!resolved.isNullOrBlank()) return@runCatching resolved
                     }
+                    val directFallback = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv)[^"'\s<>]*""").find(boldHtml)?.value
+                    if (directFallback != null) return@runCatching directFallback
                 }
             }
 
-            val directFallback = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv)[^"'\s<>]*""").find(boldHtml)?.value
-            directFallback
+            // 3. Fallback: Any workers.dev or direct stream link in the page
+            val anyWorker = Regex("""https?://[^\s"'<>]*workers\.dev/\?[^"'<>]+""").find(postHtml)?.value
+            if (anyWorker != null) return@runCatching anyWorker.replace("&amp;", "&")
+
+            null
         }.getOrNull()
+    }
+
+    private suspend fun resolveGdshine(gdshineUrl: String): String? {
+        val shortId = gdshineUrl.trimEnd('/').substringAfterLast('/')
+        val infoJsonStr = runCatching { Network.getText("https://gdshine.org/api/files/s/$shortId", mapOf("Referer" to gdshineUrl)) }.getOrNull() ?: return null
+        val fileId = Regex(""""id"\s*:\s*"([^"]+)"""").find(infoJsonStr)?.groupValues?.get(1) ?: return null
+        val workerJsonStr = runCatching {
+            Network.postJson(
+                "https://gdshine.org/api/downloads/$fileId/via-worker",
+                "{}",
+                mapOf("Referer" to gdshineUrl, "Content-Type" to "application/json")
+            )
+        }.getOrNull() ?: return null
+        val copyUrl = Regex(""""copyUrl"\s*:\s*"([^"]+)"""").find(workerJsonStr)?.groupValues?.get(1)
+            ?: Regex(""""streamUrl"\s*:\s*"([^"]+)"""").find(workerJsonStr)?.groupValues?.get(1)
+        return copyUrl?.replace("\\/", "/")
     }
 }
 
 object HDHub4uScraper {
-    var domain = "https://new17.hdhub4u.cl"
+    var domain = "https://hdhub4u.hot"
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         val searchUrl = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
         val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }.getOrNull() ?: return@withContext emptyList()
         val figures = Regex("""<figure[\s\S]*?</figure>""").findAll(html)
         val list = mutableListOf<Media>()
-        val tokens = query.lowercase().split(" ", "-", "_", "+").map { it.trim() }.filter { it.length >= 3 }
+        val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
         for (fig in figures) {
             val content = fig.value
             val linkMatch = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
             val label = Regex("""aria-label="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
-            
-            // Critical filter: do not allow unrelated frontpage items when search is empty
-            if (tokens.isNotEmpty() && !tokens.any { token -> label.contains(token, ignoreCase = true) }) {
-                continue
+
+            val titleWords = label.lowercase().split(Regex("[^a-z0-9]+"))
+            val matches = tokens.any { token ->
+                titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
             }
+            if (tokens.isNotEmpty() && !matches) continue
 
             val img = Regex("""src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
             val fullLink = if (linkMatch.startsWith("http")) linkMatch else domain + linkMatch
@@ -148,10 +193,10 @@ object HDHub4uScraper {
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
             val postHtml = Network.getText(pageUrl, mapOf("Referer" to domain))
-            
+
             // Extract all hubdrive / hubcloud candidates with quality
             val candidates = mutableListOf<Pair<String, String>>()
-            val matches = Regex("""href="([^"]*(?:hubdrive\.blog/file/\d+|hubcloud\.mov/drive/[a-zA-Z0-9]+))"""").findAll(postHtml)
+            val matches = Regex("""href="([^"]*(?:hubdrive\.blog/file/\d+|hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+))"""").findAll(postHtml)
             for (m in matches) {
                 val url = m.groupValues[1]
                 val start = maxOf(0, m.range.first - 280)
@@ -170,14 +215,14 @@ object HDHub4uScraper {
                 ?: candidates.firstOrNull { it.first == "1080p" }?.second
                 ?: candidates.firstOrNull { it.first == "720p" }?.second
                 ?: candidates.lastOrNull()?.second
-                ?: Regex("""https?://hubcloud\.mov/drive/[a-zA-Z0-9]+""").find(postHtml)?.value
+                ?: Regex("""https?://hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+""").find(postHtml)?.value
 
             if (chosenUrl == null) {
                 val hubdrive = Regex("""https?://hubdrive\.blog/file/\d+""").find(postHtml)?.value
                     ?: Regex("""https?://hubdrive\.blog/packs/[a-zA-Z0-9]+""").find(postHtml)?.value
                 if (hubdrive != null) {
                     val driveHtml = Network.getText(hubdrive, mapOf("Referer" to pageUrl))
-                    chosenUrl = Regex("""https?://hubcloud\.mov/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
+                    chosenUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
                 }
             }
 

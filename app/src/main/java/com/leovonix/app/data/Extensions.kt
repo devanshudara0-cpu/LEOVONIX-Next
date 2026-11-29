@@ -27,12 +27,51 @@ data class ExtensionInfo(
 
 val builtInExtensions: List<ExtensionInfo> = listOf(
     ExtensionInfo(
+        id = "hindmoviez",
+        name = "HindMoviez",
+        description = "Stream Bollywood, Hindi Dubbed Movies & Web Series in 4K, 1080p, and 720p with multi-audio support.",
+        source = "HindMoviez",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        enabled = true,
+        removable = false
+    ),
+    ExtensionInfo(
+        id = "hdhub4u",
+        name = "HDHub4u",
+        description = "Ultra HD 4K, 1080p Hollywood and Bollywood movies with dual-audio tracks and fast cloud servers.",
+        source = "HDHub4u",
+        icon = "cloud",
+        accent = 0xFFFF9900,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        enabled = true,
+        removable = false
+    ),
+    ExtensionInfo(
+        id = "youtube",
+        name = "YouTube Movies & Trailers",
+        description = "Stream high-definition movies, trailers, and video content directly inside LEOVONIX.",
+        source = "YouTube",
+        icon = "video",
+        accent = 0xFFFF0000,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        enabled = true,
+        removable = false
+    ),
+    ExtensionInfo(
         id = "cinemeta",
         name = "Movies & Series",
         description = "Live global catalog covering every Hollywood, Bollywood, Netflix, Prime & OTT title with IMDb ratings and cast.",
         source = "Movies & Series",
-        icon = "movie",
-        accent = 0xFF00E5FF,
+        icon = "public",
+        accent = 0xFF8B5CF6,
         version = "1.0.0",
         author = "LEOVONIX",
         kind = ExtensionKind.STREMIO,
@@ -45,7 +84,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         name = "Anime Universe",
         description = "Live anime catalog covering all classic, ongoing, subbed & dubbed anime series and movies.",
         source = "Anime Universe",
-        icon = "public",
+        icon = "auto_awesome",
         accent = 0xFFFF2E88,
         version = "1.0.0",
         author = "LEOVONIX",
@@ -67,40 +106,15 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         url = "https://iptv-org.github.io/iptv/languages/hin.m3u",
         enabled = true,
         removable = false
-    ),
-    ExtensionInfo(
-        id = "internet-archive",
-        name = "Internet Archive",
-        description = "Live public-domain movie catalog pulled from archive.org. Search and stream thousands of films.",
-        source = "Internet Archive",
-        icon = "archive",
-        accent = 0xFF22C55E,
-        version = "1.0.0",
-        author = "Internet Archive",
-        kind = ExtensionKind.INTERNET_ARCHIVE,
-        enabled = true,
-        removable = false
-    ),
-    ExtensionInfo(
-        id = "youtube",
-        name = "YouTube Movies & Trailers",
-        description = "Stream high-definition movies, trailers, and video content directly from YouTube.",
-        source = "YouTube",
-        icon = "video",
-        accent = 0xFFFF0000,
-        version = "1.0.0",
-        author = "LEOVONIX",
-        kind = ExtensionKind.BUILT_IN,
-        enabled = true,
-        removable = false
     )
 )
 
 fun extensionById(id: String): ExtensionInfo? = builtInExtensions.firstOrNull { it.id == id }
 
 fun mediaForExtension(extension: ExtensionInfo): List<Media> =
-    if (extension.kind == ExtensionKind.BUILT_IN) {
-        demoCatalog.filter { it.source == extension.source }
-    } else {
-        emptyList()
+    when (extension.id) {
+        "hindmoviez" -> demoCatalog.filter { it.source == "HindMoviez" }
+        "hdhub4u" -> demoCatalog.filter { it.source == "HDHub4u" }
+        "youtube" -> demoCatalog.filter { it.source == "YouTube" }
+        else -> emptyList()
     }

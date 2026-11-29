@@ -6,15 +6,29 @@ import java.net.URI
 import java.net.URLEncoder
 
 internal fun cleanText(raw: String, maxLength: Int = 600): String {
-    val noTags = raw
+    var text = raw
         .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
         .replace(Regex("<[^>]+>"), " ")
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&apos;", "'")
         .replace("&nbsp;", " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+        .replace("&#8211;", "–")
+        .replace("&#8212;", "—")
+        .replace("&#8216;", "‘")
+        .replace("&#8217;", "’")
+        .replace("&#8220;", "“")
+        .replace("&#8221;", "”")
+        .replace("&#038;", "&")
+
+    // Decode any numeric HTML entities &#123;
+    text = Regex("""&#(\d+);""").replace(text) { match ->
+        val code = match.groupValues[1].toIntOrNull() ?: return@replace match.value
+        runCatching { Char(code).toString() }.getOrDefault(match.value)
+    }
+
+    val noTags = text.replace(Regex("\\s+"), " ").trim()
     return if (noTags.length <= maxLength) noTags else noTags.take(maxLength).trimEnd() + "…"
 }
 
@@ -281,9 +295,8 @@ object StremioProvider {
             genresArray.optString(index).takeIf { it.isNotBlank() }?.let(genres::add)
         }
         val rating = meta.optDouble("imdbRating", 0.0).takeIf { it > 0.0 } ?: 7.0
-        val poster = meta.optString("poster").ifBlank {
-            "https://picsum.photos/seed/${itemId.hashCode()}/600/900"
-        }
+        val poster = meta.optString("poster").trim()
+        if (poster.isBlank() || poster.contains("picsum.photos")) return null
         val background = meta.optString("background").ifBlank { poster }
         val release = meta.optString("releaseInfo")
         return Media(

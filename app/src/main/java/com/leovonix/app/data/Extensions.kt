@@ -1081,20 +1081,4 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
 
 fun extensionById(id: String): ExtensionInfo? = builtInExtensions.firstOrNull { it.id == id }
 
-fun mediaForExtension(extension: ExtensionInfo): List<Media> {
-    val matching = demoCatalog.filter { 
-        it.source.equals(extension.source, ignoreCase = true) ||
-        (extension.category == "Bollywood & Hindi" && (it.source == "HindMoviez" || it.source == "HDHub4u" || it.source == "VegaMovies")) ||
-        (extension.category == "Hollywood 4K" && it.source == "Movies & Series") ||
-        (extension.category == "Anime & Cartoons" && it.source == "Anime Universe") ||
-        (extension.category == "Live TV & Sports" && it.source == "Live TV")
-    }
-    return matching.ifEmpty {
-        demoCatalog.take(6).map { 
-            it.copy(
-                id = "${extension.id}_${it.id}",
-                source = extension.name
-            )
-        }
-    }
-}
+fun mediaForExtension(extension: ExtensionInfo): List<Media> = emptyList()

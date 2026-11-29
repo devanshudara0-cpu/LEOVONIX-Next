@@ -46,7 +46,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LEOVONIX-v2.0.0
+          name: LEOVONIX-v2.0.1
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
@@ -55,14 +55,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         with:
-          tag_name: v2.0.0
-          name: LEOVONIX v2.0.0 - 70 Official Cloud Servers
+          tag_name: v2.0.1
+          name: LEOVONIX v2.0.1 - Real-Time Search & Zero Fake Movies
           body: |
-            ## LEOVONIX v2.0.0 Official Release
-            - 🚀 **70 Official LEOVONIX Cloud Servers** (Bollywood 4K, Hollywood, Anime, Hindi Cartoons, Live Sports)
-            - ⚡ **Zero Donation Popups & Neutralized Links**
-            - 🔍 **Instant Server Search & Multi-Category Filters**
-            - 📱 **Smooth 120Hz Hardware Accelerated Player**
+            ## LEOVONIX v2.0.1 Release
+            - 🎯 **Accurate Multi-Word Search**: Precise token matching prevents irrelevant titles (e.g. searching "Game of Thrones" matches accurately without returning "The Hunger Games").
+            - ⚡ **Pure Search-Driven Experience**: Completely removed all pre-loaded fake/demo movies. The catalog is 100% real-time and search-driven.
+            - 🖼️ **Unified 3-Column Search Grid**: All search results now render in a clean, unified poster grid with quality & server badges.
+            - 🔍 **Direct In-Server Search**: Extensions screen now supports direct querying on individual servers with real-time status.
             - 👑 **Author:** Devanshu (@Dara_OG) / LEOVONIX
           files: app/build/outputs/apk/release/app-release.apk
           draft: false

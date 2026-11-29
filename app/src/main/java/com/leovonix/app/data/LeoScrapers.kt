@@ -23,11 +23,18 @@ object HindMoviezScraper {
                 ?: Regex("""alt="([^"]+)"""").find(content)?.groupValues?.get(1)
                 ?: continue
 
-            val titleWords = titleMatch.lowercase().split(Regex("[^a-z0-9]+"))
-            val matches = tokens.any { token ->
-                titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
+            val cleanTitle = titleMatch.lowercase()
+            val qLower = query.lowercase().trim()
+            val matches = if (cleanTitle.contains(qLower)) {
+                true
+            } else if (tokens.size >= 2) {
+                tokens.all { token -> cleanTitle.contains(token) }
+            } else if (tokens.isNotEmpty()) {
+                tokens.any { token -> cleanTitle.contains(token) }
+            } else {
+                true
             }
-            if (tokens.isNotEmpty() && !matches) continue
+            if (!matches) continue
 
             val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
             val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
@@ -39,7 +46,7 @@ object HindMoviezScraper {
                 durationMinutes = 0,
                 genres = if (isSeries) listOf("Web Series", "Hindi") else listOf("Hindi", "Movies"),
                 synopsis = "Stream directly from HindMoviez server.",
-                posterUrl = img.ifBlank { "https://upload.wikimedia.org/wikipedia/en/a/a1/Stree_2.jpg" },
+                posterUrl = img,
                 backdropUrl = img,
                 videoUrl = "",
                 source = "HindMoviez",
@@ -300,11 +307,18 @@ object HDHub4uScraper {
             val linkMatch = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
             val label = Regex("""aria-label="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
 
-            val titleWords = label.lowercase().split(Regex("[^a-z0-9]+"))
-            val matches = tokens.any { token ->
-                titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
+            val cleanTitle = label.lowercase()
+            val qLower = query.lowercase().trim()
+            val matches = if (cleanTitle.contains(qLower)) {
+                true
+            } else if (tokens.size >= 2) {
+                tokens.all { token -> cleanTitle.contains(token) }
+            } else if (tokens.isNotEmpty()) {
+                tokens.any { token -> cleanTitle.contains(token) }
+            } else {
+                true
             }
-            if (tokens.isNotEmpty() && !matches) continue
+            if (!matches) continue
 
             val img = Regex("""src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
             val fullLink = if (linkMatch.startsWith("http")) linkMatch else domain + linkMatch
@@ -451,11 +465,18 @@ object VegaMoviesScraper {
                     ?: Regex("""class="entry-title-link"[^>]*>([^<]+)</a>""").find(content)?.groupValues?.get(1)
                     ?: continue
 
-                val titleWords = titleMatch.lowercase().split(Regex("[^a-z0-9]+"))
-                val matches = tokens.any { token ->
-                    titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
+                val cleanTitle = titleMatch.lowercase()
+                val qLower = query.lowercase().trim()
+                val matches = if (cleanTitle.contains(qLower)) {
+                    true
+                } else if (tokens.size >= 2) {
+                    tokens.all { token -> cleanTitle.contains(token) }
+                } else if (tokens.isNotEmpty()) {
+                    tokens.any { token -> cleanTitle.contains(token) }
+                } else {
+                    true
                 }
-                if (tokens.isNotEmpty() && !matches) continue
+                if (!matches) continue
 
                 val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
                 list += Media(
@@ -466,7 +487,7 @@ object VegaMoviesScraper {
                     durationMinutes = 0,
                     genres = listOf("VegaMovies", "Dual Audio"),
                     synopsis = "Stream high-speed 4K/1080p release from VegaMovies.",
-                    posterUrl = img.ifBlank { "https://upload.wikimedia.org/wikipedia/en/a/a1/Stree_2.jpg" },
+                    posterUrl = img,
                     backdropUrl = img,
                     videoUrl = "",
                     source = "VegaMovies",

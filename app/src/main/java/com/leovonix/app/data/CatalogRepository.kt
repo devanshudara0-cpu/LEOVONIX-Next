@@ -7,12 +7,12 @@ import kotlinx.coroutines.coroutineScope
 class CatalogRepository(private val store: ExtensionStore) {
 
     suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.id) {
-        "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
-        "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
-        "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
-        "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
+        "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList())
+        "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
+        "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList())
+        "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList())
         else -> when (extension.kind) {
-            ExtensionKind.BUILT_IN -> mediaForExtension(extension)
+            ExtensionKind.BUILT_IN -> emptyList()
             ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.home()
             ExtensionKind.STREMIO -> StremioProvider.home(extension)
             ExtensionKind.M3U -> M3uProvider.load(extension)
@@ -21,11 +21,19 @@ class CatalogRepository(private val store: ExtensionStore) {
 
     suspend fun loadExtension(extension: ExtensionInfo): List<Media> = home(extension)
 
-    suspend fun searchExtension(extension: ExtensionInfo, query: String): List<Media> = when (extension.kind) {
-        ExtensionKind.BUILT_IN -> mediaForExtension(extension).filter { it.matches(query) }
-        ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.search(query)
-        ExtensionKind.STREMIO -> StremioProvider.search(extension, query)
-        ExtensionKind.M3U -> M3uProvider.search(extension, query)
+    suspend fun searchExtension(extension: ExtensionInfo, query: String): List<Media> = when {
+        extension.id == "hindmoviez" || extension.source.equals("HindMoviez", true) ->
+            runCatching { HindMoviezScraper.search(query) }.getOrDefault(emptyList())
+        extension.id == "vegamovies" || extension.source.equals("VegaMovies", true) ->
+            runCatching { VegaMoviesScraper.search(query) }.getOrDefault(emptyList())
+        extension.id == "hdhub4u" || extension.source.equals("HDhub4u", true) ->
+            runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
+        extension.id == "youtube" || extension.source.equals("YouTube", true) ->
+            runCatching { YouTubeScraper.search(query) }.getOrDefault(emptyList())
+        extension.kind == ExtensionKind.INTERNET_ARCHIVE -> InternetArchiveProvider.search(query)
+        extension.kind == ExtensionKind.STREMIO -> StremioProvider.search(extension, query)
+        extension.kind == ExtensionKind.M3U -> M3uProvider.search(extension, query)
+        else -> emptyList()
     }
 
     private fun expandQuery(raw: String): List<String> {

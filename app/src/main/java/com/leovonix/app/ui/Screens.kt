@@ -118,12 +118,7 @@ import com.leovonix.app.data.ExtensionInfo
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
 import com.leovonix.app.data.builtInExtensions
-import com.leovonix.app.data.demoCatalog
-import com.leovonix.app.data.featuredMedia
 import com.leovonix.app.data.mediaById
-import com.leovonix.app.data.mediaForExtension
-import com.leovonix.app.data.newMedia
-import com.leovonix.app.data.trendingMedia
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -200,7 +195,8 @@ fun LeoVoniXApp() {
                     onOpenMedia = { navController.navigate(Routes.detail(it.id)) },
                     onOpenSettings = { navController.navigate(Routes.Settings) },
                     onOpenExtensions = { navController.navigate(Routes.Extensions) },
-                    onOpenLibrary = { navController.navigate(Routes.Library) }
+                    onOpenLibrary = { navController.navigate(Routes.Library) },
+                    onOpenSearch = { navController.navigate(Routes.Search) }
                 )
             }
             composable(Routes.Search) {
@@ -325,10 +321,11 @@ private fun HomeScreen(
     onOpenMedia: (Media) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExtensions: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    onOpenSearch: () -> Unit = {}
 ) {
     val continueItems = remember(prefs.progressRevision) {
-        (demoCatalog + prefs.cachedMedia())
+        prefs.cachedMedia()
             .distinctBy { it.id }
             .map { it to prefs.progressFor(it.id) }
             .filter { (_, progress) -> progress > 0.01f && progress < 0.98f }
@@ -337,45 +334,155 @@ private fun HomeScreen(
             .map { it.first }
     }
 
+    val quickSearches = remember {
+        listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune", "Stranger Things")
+    }
+
     ScreenBackground {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item { BrandTopBar(onSettings = onOpenSettings) }
-            item { HeroPager(onOpenMedia = onOpenMedia) }
+
+            // Hero Search & Stream Banner
             item {
-                Spacer(Modifier.height(24.dp))
-                SectionHeader(
-                    title = "Continue Watching",
-                    actionLabel = "My List",
-                    onAction = onOpenLibrary
-                )
-            }
-            if (continueItems.isEmpty()) {
-                item {
-                    Surface(
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = AppPadding, vertical = 10.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(onClick = onOpenSearch),
+                    color = CardSurface,
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.35f))
+                ) {
+                    Column(
                         modifier = Modifier
-                            .padding(horizontal = AppPadding, vertical = 8.dp)
-                            .fillMaxWidth(),
-                        color = CardSurface,
-                        shape = RoundedCornerShape(18.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        CardSurfaceElevated,
+                                        CardSurface
+                                    )
+                                )
+                            )
+                            .padding(20.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = NeonCyan)
-                            Text(
-                                text = "Start any title and it will appear here with your progress.",
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(NeonCyan.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "LEOVONIX SEARCH & STREAM",
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                                Text(
+                                    text = "Search across 70+ servers",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Midnight.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Search movies, series, anime, 4K…",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Text(
+                            text = "POPULAR SEARCHES",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(quickSearches) { term ->
+                                Surface(
+                                    color = Midnight.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.2f)),
+                                    modifier = Modifier.clickable(onClick = onOpenSearch)
+                                ) {
+                                    Text(
+                                        text = term,
+                                        color = NeonCyan,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            } else {
+            }
+
+            // Continue Watching section (ONLY IF USER ACTUALLY STARTED WATCHING SOMETHING)
+            if (continueItems.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader(
+                        title = "Continue Watching",
+                        actionLabel = "My List",
+                        onAction = onOpenLibrary
+                    )
+                }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
@@ -391,231 +498,76 @@ private fun HomeScreen(
                     }
                 }
             }
-            item {
-                Spacer(Modifier.height(8.dp))
-                SectionHeader(title = "Trending Now")
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(trendingMedia, key = { it.id }) { media ->
-                        PosterCard(
-                            media = media,
-                            onClick = { onOpenMedia(media) },
-                            modifier = Modifier.width(142.dp)
-                        )
-                    }
-                }
-            }
-            item {
-                Spacer(Modifier.height(8.dp))
-                SectionHeader(title = "New on LEOVONIX")
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(newMedia, key = { it.id }) { media ->
-                        PosterCard(
-                            media = media,
-                            onClick = { onOpenMedia(media) },
-                            modifier = Modifier.width(142.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
-@Composable
-private fun HeroPager(onOpenMedia: (Media) -> Unit) {
-    if (featuredMedia.isEmpty()) return
-    val pagerState = rememberPagerState(pageCount = { featuredMedia.size })
-
-    LaunchedEffect(pagerState) {
-        while (true) {
-            delay(6500)
-            if (!pagerState.isScrollInProgress) {
-                pagerState.animateScrollToPage((pagerState.currentPage + 1) % featuredMedia.size)
-            }
-        }
-    }
-
-    Column {
-        HorizontalPager(
-            state = pagerState,
-            pageSpacing = 12.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) { page ->
-            HeroCard(
-                media = featuredMedia[page],
-                onClick = { onOpenMedia(featuredMedia[page]) }
-            )
-        }
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            repeat(featuredMedia.size) { index ->
-                Box(
+            // Streaming Servers Status Card
+            item {
+                Spacer(Modifier.height(12.dp))
+                Surface(
                     modifier = Modifier
-                        .width(if (index == pagerState.currentPage) 18.dp else 6.dp)
-                        .height(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (index == pagerState.currentPage) NeonCyan
-                            else Color.White.copy(alpha = 0.22f)
+                        .padding(horizontal = AppPadding)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenExtensions),
+                    color = CardSurface
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(NeonCyan.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Widgets,
+                                contentDescription = null,
+                                tint = NeonCyan,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "70 Active Servers",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    color = NeonCyan.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "ONLINE",
+                                        color = NeonCyan,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Bollywood, Hollywood, Anime & Live TV • Devanshu (@Dara_OG)",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = TextSecondary
                         )
-                )
+                    }
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun HeroCard(media: Media, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = AppPadding)
-            .fillMaxWidth()
-            .height(430.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(CardSurface)
-            .clickable(onClick = onClick)
-    ) {
-        AsyncImage(
-            model = media.backdropUrl.ifBlank { media.posterUrl },
-            contentDescription = media.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Midnight.copy(alpha = 0.15f),
-                            Midnight.copy(alpha = 0.96f)
-                        )
-                    )
-                )
-        )
-        RatingPill(
-            rating = media.rating,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(14.dp)
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SourcePill(source = media.source)
-            Text(
-                text = media.title,
-                color = Color.White,
-                style = MaterialTheme.typography.displaySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = media.metaLine,
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelLarge
-            )
-            Text(
-                text = media.synopsis,
-                color = Color.White.copy(alpha = 0.82f),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                NeonButton(
-                    text = "Play now",
-                    onClick = onClick,
-                    icon = Icons.Rounded.PlayArrow
-                )
-                GhostButton(
-                    text = "Details",
-                    onClick = onClick,
-                    icon = Icons.Rounded.Info
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExtensionPromo(extensionCount: Int, onOpenExtensions: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = AppPadding)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(NeonViolet.copy(alpha = 0.34f), CardSurface, CardSurface)
-                )
-            )
-            .border(
-                width = 1.dp,
-                color = NeonViolet.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(24.dp)
-            )
-            .clickable(onClick = onOpenExtensions)
-            .padding(18.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(NeonViolet.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Widgets,
-                    contentDescription = null,
-                    tint = NeonViolet,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "$extensionCount LEOVONIX Cloud Servers Active",
-                    color = TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Official Bollywood, 4K Hollywood, Anime & Live Sports servers",
-                    color = TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = NeonCyan
-            )
         }
     }
 }
@@ -632,12 +584,15 @@ private fun SearchScreen(
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
     val filters = remember {
-        listOf("All", "HindMoviez", "VegaMovies", "YouTube", "4K UHD", "1080p FHD")
+        listOf("All", "Movies", "Web Series", "VegaMovies", "HindMoviez", "HDHub4u", "YouTube", "4K UHD", "1080p FHD")
     }
     fun matchesFilter(media: Media, filter: String): Boolean {
         if (filter == "All") return true
-        if (filter == "HindMoviez") return media.source.equals("HindMoviez", ignoreCase = true)
+        if (filter == "Movies") return !media.isSeries && !media.title.contains("Season", true) && !media.title.contains("Series", true)
+        if (filter == "Web Series") return media.isSeries || media.title.contains("Season", true) || media.title.contains("Series", true)
         if (filter == "VegaMovies") return media.source.equals("VegaMovies", ignoreCase = true)
+        if (filter == "HindMoviez") return media.source.equals("HindMoviez", ignoreCase = true)
+        if (filter == "HDHub4u") return media.source.equals("HDhub4u", ignoreCase = true) || media.source.equals("HDHub4u", ignoreCase = true)
         if (filter == "YouTube") {
             return media.providerId == "youtube" ||
                 media.id.startsWith("yt:") ||
@@ -818,103 +773,21 @@ private fun SearchScreen(
                     message = "Try searching with a shorter title like \"GoT\" or \"Avengers\"."
                 )
             } else {
-                val hindResults = results.filter { it.source == "HindMoviez" }
-                val vegaResults = results.filter { it.source == "VegaMovies" }
-                val ytResults = results.filter { it.source == "YouTube" }
-                val otherResults = results.filter { it.source != "HindMoviez" && it.source != "VegaMovies" && it.source != "YouTube" }
-
-                if (selectedGenre != "All") {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(start = AppPadding, end = AppPadding, top = 12.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        items(results, key = { it.id }) { media ->
-                            PosterCard(
-                                media = media,
-                                onClick = { onOpenMedia(media) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        if (hindResults.isNotEmpty()) {
-                            item {
-                                Spacer(Modifier.height(8.dp))
-                                SectionHeader(title = "HindMoviez (${hindResults.size})")
-                            }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(hindResults, key = { it.id }) { item ->
-                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        if (vegaResults.isNotEmpty()) {
-                            item {
-                                Spacer(Modifier.height(16.dp))
-                                SectionHeader(title = "VegaMovies 4K/1080p (${vegaResults.size})")
-                            }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(vegaResults, key = { it.id }) { item ->
-                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        if (ytResults.isNotEmpty()) {
-                            item {
-                                Spacer(Modifier.height(16.dp))
-                                SectionHeader(title = "YouTube (${ytResults.size})")
-                            }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(ytResults, key = { it.id }) { item ->
-                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        if (otherResults.isNotEmpty()) {
-                            item {
-                                Spacer(Modifier.height(16.dp))
-                                SectionHeader(title = "Other Sources (${otherResults.size})")
-                            }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(otherResults, key = { it.id }) { item ->
-                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
-                                    }
-                                }
-                            }
-                        }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(start = AppPadding, end = AppPadding, top = 12.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(results, key = { it.id }) { media ->
+                        PosterCard(
+                            media = media,
+                            onClick = { onOpenMedia(media) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -930,7 +803,7 @@ private fun LibraryScreen(
     onExplore: () -> Unit
 ) {
     val saved = remember(prefs.watchlist) {
-        (demoCatalog + prefs.cachedMedia())
+        prefs.cachedMedia()
             .distinctBy { it.id }
             .filter { prefs.isInWatchlist(it.id) }
     }
@@ -2100,82 +1973,135 @@ private fun ExtensionDetailScreen(
     onOpenMedia: (Media) -> Unit
 ) {
     val accent = Color(extension.accent)
-    var items by remember(extension.id) { mutableStateOf(mediaForExtension(extension)) }
-    var loading by remember(extension.id) { mutableStateOf(extension.kind != ExtensionKind.BUILT_IN) }
-    var error by remember(extension.id) { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableIntStateOf(0) }
+    var searchQuery by rememberSaveable(extension.id) { mutableStateOf("") }
+    var searchResults by remember(extension.id) { mutableStateOf<List<Media>>(emptyList()) }
+    var searchLoading by remember(extension.id) { mutableStateOf(false) }
 
-    LaunchedEffect(extension.id, reloadKey) {
-        if (extension.kind == ExtensionKind.BUILT_IN) {
-            items = mediaForExtension(extension)
-            loading = false
-            error = null
+    LaunchedEffect(searchQuery, extension.id) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.length < 2) {
+            searchResults = emptyList()
+            searchLoading = false
             return@LaunchedEffect
         }
-        loading = true
-        error = null
-        val outcome = runCatching { catalog.loadExtension(extension) }
-        items = outcome.getOrDefault(emptyList())
-        error = outcome.exceptionOrNull()?.message
-        loading = false
+        delay(350)
+        searchLoading = true
+        val results = runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+        searchLoading = false
+        searchResults = results.filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+    }
+
+    val quickTerms = remember {
+        listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune")
     }
 
     ScreenBackground {
         Column(modifier = Modifier.fillMaxSize()) {
             SimpleTopBar(
                 title = extension.name,
-                onBack = onBack,
-                trailing = {
-                    if (extension.kind != ExtensionKind.BUILT_IN) {
+                onBack = onBack
+            )
+
+            // Server Header Card
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppPadding, vertical = 6.dp),
+                color = CardSurface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = extensionIcon(extension.icon),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = extension.name,
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                color = NeonCyan.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "ONLINE",
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Refresh",
-                            color = NeonCyan,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { reloadKey++ }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                            text = "${extension.category} • v${extension.version} • Devanshu (@Dara_OG)",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
-            )
-            Row(
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // In-Extension Search Bar
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = AppPadding, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accent.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = extensionIcon(extension.icon),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = extension.description,
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = if (loading) "Pulling live catalog…" else "${items.size} titles • v${extension.version}",
-                        color = accent,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
+                    .padding(horizontal = AppPadding),
+                placeholder = { Text("Search in ${extension.source}…", color = TextSecondary) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = accent)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent.copy(alpha = 0.6f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.1f),
+                    focusedContainerColor = CardSurface,
+                    unfocusedContainerColor = CardSurface,
+                    cursorColor = accent,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            Spacer(Modifier.height(8.dp))
+
             when {
-                loading -> {
+                searchLoading -> {
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -2183,31 +2109,21 @@ private fun ExtensionDetailScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        CircularProgressIndicator(color = NeonCyan)
+                        CircularProgressIndicator(color = accent)
                         Spacer(Modifier.height(12.dp))
-                        Text("Fetching from ${extension.name}…", color = TextSecondary)
+                        Text("Searching ${extension.name}…", color = TextSecondary)
                     }
                 }
 
-                error != null -> {
+                searchQuery.trim().length >= 2 && searchResults.isEmpty() -> {
                     EmptyState(
-                        icon = Icons.Rounded.Widgets,
-                        title = "Could not load",
-                        message = error ?: "The extension did not return a catalog.",
-                        actionLabel = "Retry",
-                        onAction = { reloadKey++ }
+                        icon = Icons.Rounded.Search,
+                        title = "No results",
+                        message = "No titles found on ${extension.source} for \"$searchQuery\"."
                     )
                 }
 
-                items.isEmpty() -> {
-                    EmptyState(
-                        icon = Icons.Rounded.Widgets,
-                        title = "No titles",
-                        message = "This extension has no catalog entries yet."
-                    )
-                }
-
-                else -> {
+                searchResults.isNotEmpty() -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier
@@ -2216,18 +2132,105 @@ private fun ExtensionDetailScreen(
                         contentPadding = PaddingValues(
                             start = AppPadding,
                             end = AppPadding,
-                            top = 12.dp,
+                            top = 10.dp,
                             bottom = 24.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items(items, key = { it.id }) { media ->
+                        items(searchResults, key = { it.id }) { media ->
                             PosterCard(
                                 media = media,
                                 onClick = { onOpenMedia(media) },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+                    }
+                }
+
+                else -> {
+                    // Clean Server Information Screen
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = CardSurface,
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Text(
+                                    text = "SERVER INFORMATION",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = extension.description,
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Endpoint", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                    Text(extension.source, color = accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Category", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                    Text(extension.category, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Author", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                    Text(extension.author, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+
+                        Text(
+                            text = "SEARCH SUGGESTIONS FOR THIS SERVER",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.Start)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(quickTerms) { term ->
+                                Surface(
+                                    color = CardSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.3f)),
+                                    modifier = Modifier.clickable { searchQuery = term }
+                                ) {
+                                    Text(
+                                        text = term,
+                                        color = accent,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2250,7 +2253,7 @@ private fun DetailScreen(
     var isDownloading by remember { mutableStateOf(false) }
     val inList = prefs.isInWatchlist(media.id)
     val related = remember(media.id) {
-        (demoCatalog + MediaRegistry.bySource(media.source))
+        MediaRegistry.bySource(media.source)
             .distinctBy { it.id }
             .filter { it.source == media.source && it.id != media.id }
             .take(8)

@@ -380,9 +380,9 @@ fun PlayerScreen(
                         onDrag = { _, dragAmount ->
                             dragTotal += dragAmount
                             if (dragMode == 0) {
-                                if (abs(dragTotal.x) > 18f && abs(dragTotal.x) > abs(dragTotal.y)) {
+                                if (abs(dragTotal.x) > 28f && abs(dragTotal.x) > abs(dragTotal.y)) {
                                     dragMode = 1
-                                } else if (abs(dragTotal.y) > 18f && abs(dragTotal.y) > abs(dragTotal.x)) {
+                                } else if (abs(dragTotal.y) > 28f && abs(dragTotal.y) > abs(dragTotal.x)) {
                                     dragMode = if (dragStartX < size.width / 2f) 2 else 3
                                 }
                             }
@@ -425,30 +425,63 @@ fun PlayerScreen(
                         }
                     )
                 }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
-                    detectTapGestures(
-                        onDoubleTap = { offset ->
-                            val width = size.width
-                            if (width > 0) {
-                                if (offset.x < width * 0.45f) {
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Left 45% -> Double tap to rewind 10s
+                Box(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxSize()
+                        .pointerInput(locked) {
+                            if (locked) return@pointerInput
+                            detectTapGestures(
+                                onDoubleTap = {
                                     val newPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
                                     exoPlayer.seekTo(newPos)
                                     doubleTapFeedback = "⏪ -10s"
-                                } else if (offset.x > width * 0.55f) {
+                                },
+                                onTap = {
+                                    controlsVisible = !controlsVisible
+                                }
+                            )
+                        }
+                )
+                // Middle 10% -> Tap to toggle controls
+                Box(
+                    modifier = Modifier
+                        .weight(0.10f)
+                        .fillMaxSize()
+                        .pointerInput(locked) {
+                            if (locked) return@pointerInput
+                            detectTapGestures(
+                                onTap = {
+                                    controlsVisible = !controlsVisible
+                                }
+                            )
+                        }
+                )
+                // Right 45% -> Double tap to forward 10s
+                Box(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxSize()
+                        .pointerInput(locked) {
+                            if (locked) return@pointerInput
+                            detectTapGestures(
+                                onDoubleTap = {
                                     val safeDuration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
                                     val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(safeDuration)
                                     exoPlayer.seekTo(newPos)
                                     doubleTapFeedback = "+10s ⏩"
+                                },
+                                onTap = {
+                                    controlsVisible = !controlsVisible
                                 }
-                            }
-                        },
-                        onTap = {
-                            controlsVisible = !controlsVisible
+                            )
                         }
-                    )
-                }
-        )
+                )
+            }
+        }
 
         if (isBuffering && error == null) {
             Column(

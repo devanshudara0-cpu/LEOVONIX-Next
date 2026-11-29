@@ -17,8 +17,10 @@ object HindMoviezScraper {
         for (art in articles) {
             val content = art.value
             val link = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
-            val titleMatch = Regex("""class="entry-title-link"[^>]*>([^<]+)</a>""").find(content)?.groupValues?.get(1)
+            val titleMatch = Regex("""aria-label="([^"]+)"""").find(content)?.groupValues?.get(1)
+                ?: Regex("""class="entry-title-link"[^>]*>([^<]+)</a>""").find(content)?.groupValues?.get(1)
                 ?: Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
+                ?: Regex("""alt="([^"]+)"""").find(content)?.groupValues?.get(1)
                 ?: continue
 
             val titleWords = titleMatch.lowercase().split(Regex("[^a-z0-9]+"))
@@ -28,27 +30,132 @@ object HindMoviezScraper {
             if (tokens.isNotEmpty() && !matches) continue
 
             val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+            val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
             list += Media(
                 id = "hindmoviez:${link.hashCode()}",
                 title = cleanText(titleMatch, 140),
                 year = parseYear(titleMatch),
                 rating = 8.0,
                 durationMinutes = 0,
-                genres = listOf("Hindi", "Movies"),
+                genres = if (isSeries) listOf("Web Series", "Hindi") else listOf("Hindi", "Movies"),
                 synopsis = "Stream directly from HindMoviez server.",
                 posterUrl = img.ifBlank { "https://upload.wikimedia.org/wikipedia/en/a/a1/Stree_2.jpg" },
                 backdropUrl = img,
                 videoUrl = "",
                 source = "HindMoviez",
                 providerId = "hindmoviez",
-                providerItemId = link
+                providerItemId = link,
+                isSeries = isSeries
             )
         }
         list
     }
 
+    suspend fun loadEpisodes(pageUrl: String): List<Season> = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = Network.getText(pageUrl, mapOf("Referer" to domain))
+            val mvlinks = Regex("""href="([^"]*(?:mvlink\.blog/web/\d+|mvlink\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
+            val joshLinks = Regex("""href="([^"]*(?:episode\.joshapp\.blog/\d+|joshapp\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
+
+            if (mvlinks.isEmpty() && joshLinks.isEmpty()) return@withContext emptyList()
+
+            val seasonsMap = mutableMapOf<Int, MutableList<Episode>>()
+
+            // 1. Process mvlinks (e.g. Off Campus)
+            if (mvlinks.isNotEmpty()) {
+                val targetMv = mvlinks.lastOrNull() ?: mvlinks.first()
+                val mHtml = Network.getText(targetMv, mapOf("Referer" to pageUrl))
+                val epMatches = Regex("""<a[^>]+href="([^"]*hshare\.lol/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(mHtml)
+                var num = 1
+                for (m in epMatches) {
+                    val link = m.groupValues[1]
+                    val txt = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+                    if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
+                    val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: num
+                    val sNum = Regex("""\.S0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val ep = Episode(
+                        id = "ep:$sNum:$epNum:${link.hashCode()}",
+                        episodeNumber = epNum,
+                        seasonNumber = sNum,
+                        title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
+                        data = link
+                    )
+                    seasonsMap.getOrPut(sNum) { mutableListOf() }.add(ep)
+                    num++
+                }
+            }
+
+            // 2. Process joshLinks (e.g. Campus Diaries)
+            if (joshLinks.isNotEmpty() && seasonsMap.isEmpty()) {
+                for (jl in joshLinks) {
+                    val jHtml = Network.getText(jl, mapOf("Referer" to pageUrl))
+                    val title = Regex("""<title>([^<]+)</title>""").find(jHtml)?.groupValues?.get(1).orEmpty()
+                    val sNum = Regex("""\.S0*(\d+)""", RegexOption.IGNORE_CASE).find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    if (seasonsMap.containsKey(sNum)) continue
+
+                    val boldMatches = Regex("""<a[^>]+href="([^"]*boldb\.site/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(jHtml)
+                    var num = 1
+                    val epList = mutableListOf<Episode>()
+                    for (bm in boldMatches) {
+                        val link = bm.groupValues[1]
+                        val txt = bm.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+                        if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
+                        val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
+                            ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
+                            ?: num
+                        epList.add(Episode(
+                            id = "ep:$sNum:$epNum:${link.hashCode()}",
+                            episodeNumber = epNum,
+                            seasonNumber = sNum,
+                            title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
+                            data = link
+                        ))
+                        num++
+                    }
+                    if (epList.isNotEmpty()) {
+                        seasonsMap[sNum] = epList
+                    }
+                }
+            }
+
+            seasonsMap.map { (sNum, eps) ->
+                Season(seasonNumber = sNum, title = "Season $sNum", episodes = eps.sortedBy { it.episodeNumber })
+            }.sortedBy { it.seasonNumber }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
+            if (pageUrl.contains("boldb.site")) {
+                val boldHtml = Network.getText(pageUrl, mapOf("Referer" to domain))
+                val gdshine = Regex("""https?://gdshine\.org/s/[a-zA-Z0-9_-]+""").find(boldHtml)?.value
+                if (gdshine != null) {
+                    val resolved = resolveGdshine(gdshine)
+                    if (!resolved.isNullOrBlank()) return@runCatching resolved
+                }
+                val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv)[^"'\s<>]*""").find(boldHtml)?.value
+                if (direct != null) return@runCatching direct
+            }
+            if (pageUrl.contains("hshare.lol")) {
+                val hsHtml = Network.getText(pageUrl, mapOf("Referer" to domain))
+                val hcloud = Regex("""href="([^"]*hcloud\.ink/redirect\.php\?url=[^"]+)"""").find(hsHtml)?.groupValues?.get(1)
+                if (hcloud != null) {
+                    val cleanHcloud = hcloud.replace("&amp;", "&")
+                    val hcHtml = Network.getText(cleanHcloud, mapOf("Referer" to pageUrl))
+                    val worker = Regex("""href="([^"]*workers\.dev/\?[^"]+)"""").find(hcHtml)?.groupValues?.get(1)
+                    if (worker != null) {
+                        return@runCatching worker.replace("&amp;", "&")
+                    }
+                }
+                val gdshine = Regex("""href="([^"]*gdshine\.org/s/[a-zA-Z0-9_-]+)"""").find(hsHtml)?.groupValues?.get(1)
+                if (gdshine != null) {
+                    val resolved = resolveGdshine(gdshine)
+                    if (!resolved.isNullOrBlank()) return@runCatching resolved
+                }
+            }
+
             val postHtml = Network.getText(pageUrl, mapOf("Referer" to domain))
 
             // 1. Check for mvlink.blog (web series / episode list)
@@ -295,3 +402,71 @@ object YouTubeScraper {
         }.getOrDefault(emptyList())
     }
 }
+
+object VegaMoviesScraper {
+    var domain = "https://vegamovies.fail"
+
+    suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val html = Network.getText(url, mapOf("Referer" to domain))
+            val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val list = mutableListOf<Media>()
+            val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
+
+            for (art in articles) {
+                val content = art.value
+                val link = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
+                val titleMatch = Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: Regex("""class="entry-title-link"[^>]*>([^<]+)</a>""").find(content)?.groupValues?.get(1)
+                    ?: continue
+
+                val titleWords = titleMatch.lowercase().split(Regex("[^a-z0-9]+"))
+                val matches = tokens.any { token ->
+                    titleWords.any { tw -> tw == token || (token.length >= 4 && tw.startsWith(token)) }
+                }
+                if (tokens.isNotEmpty() && !matches) continue
+
+                val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                list += Media(
+                    id = "vegamovies:${link.hashCode()}",
+                    title = cleanText(titleMatch, 140),
+                    year = parseYear(titleMatch),
+                    rating = 8.3,
+                    durationMinutes = 0,
+                    genres = listOf("VegaMovies", "Dual Audio"),
+                    synopsis = "Stream high-speed 4K/1080p release from VegaMovies.",
+                    posterUrl = img.ifBlank { "https://upload.wikimedia.org/wikipedia/en/a/a1/Stree_2.jpg" },
+                    backdropUrl = img,
+                    videoUrl = "",
+                    source = "VegaMovies",
+                    providerId = "vegamovies",
+                    providerItemId = link,
+                    isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true)
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = Network.getText(pageUrl, mapOf("Referer" to domain))
+            val vcloud = Regex("""https?://[^\s"'<>]*vcloud[^\s"'<>]*""").find(html)?.value
+                ?: Regex("""https?://[^\s"'<>]*hubcloud[^\s"'<>]*""").find(html)?.value
+            if (vcloud != null) {
+                return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+            }
+            null
+        }.getOrNull()
+    }
+}
+
+object VidSrcScraper {
+    fun getMovieEmbedUrl(imdbId: String): String =
+        "https://vidsrc.to/embed/movie/$imdbId"
+
+    fun getTvEmbedUrl(imdbId: String, season: Int = 1, episode: Int = 1): String =
+        "https://vidsrc.to/embed/tv/$imdbId/$season/$episode"
+}
+

@@ -263,7 +263,7 @@ fun LeoVoniXApp() {
                         prefs = prefs,
                         catalog = catalog,
                         onBack = { navController.popBackStack() },
-                        onPlay = { navController.navigate(Routes.player(media.id)) },
+                        onPlay = { targetMedia -> navController.navigate(Routes.player(targetMedia.id)) },
                         onOpenMedia = { navController.navigate(Routes.detail(it.id)) }
                     )
                 }
@@ -2104,7 +2104,7 @@ private fun DetailScreen(
     prefs: AppPreferences,
     catalog: CatalogRepository,
     onBack: () -> Unit,
-    onPlay: () -> Unit,
+    onPlay: (Media) -> Unit,
     onOpenMedia: (Media) -> Unit
 ) {
     val context = LocalContext.current
@@ -2116,6 +2116,24 @@ private fun DetailScreen(
             .distinctBy { it.id }
             .filter { it.source == media.source && it.id != media.id }
             .take(8)
+    }
+
+    var seasons by remember(media.id) { mutableStateOf(media.seasons) }
+    var selectedSeasonNum by remember(media.id) { mutableIntStateOf(1) }
+    var episodesLoading by remember(media.id) { mutableStateOf(false) }
+
+    val isSeriesItem = media.isSeries || media.title.contains("Season", true) || media.title.contains("Series", true) || seasons.isNotEmpty()
+
+    LaunchedEffect(media.id) {
+        if (isSeriesItem && seasons.isEmpty()) {
+            episodesLoading = true
+            val loaded = runCatching { catalog.loadEpisodes(media) }.getOrDefault(emptyList())
+            seasons = loaded
+            if (loaded.isNotEmpty()) {
+                selectedSeasonNum = loaded.first().seasonNumber
+            }
+            episodesLoading = false
+        }
     }
 
     ScreenBackground {
@@ -2196,10 +2214,27 @@ private fun DetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NeonButton(
-                        text = "Play now",
+                        text = if (isSeriesItem && seasons.isNotEmpty()) "Play S${selectedSeasonNum} E1" else "Play now",
                         onClick = {
-                            prefs.cacheMedia(media)
-                            onPlay()
+                            val target = if (isSeriesItem && seasons.isNotEmpty()) {
+                                val currentSeason = seasons.firstOrNull { it.seasonNumber == selectedSeasonNum } ?: seasons.first()
+                                val firstEp = currentSeason.episodes.firstOrNull()
+                                if (firstEp != null) {
+                                    val epMedia = media.copy(
+                                        id = "${media.id}_s${firstEp.seasonNumber}e${firstEp.episodeNumber}",
+                                        title = "${media.title} - S${firstEp.seasonNumber} E${firstEp.episodeNumber}: ${firstEp.title}",
+                                        videoUrl = firstEp.videoUrl,
+                                        providerItemId = firstEp.data.ifBlank { media.providerItemId },
+                                        episodeNumber = firstEp.episodeNumber,
+                                        seasonNumber = firstEp.seasonNumber,
+                                        seriesId = media.id
+                                    )
+                                    MediaRegistry.register(epMedia)
+                                    epMedia
+                                } else media
+                            } else media
+                            prefs.cacheMedia(target)
+                            onPlay(target)
                         },
                         icon = Icons.Rounded.PlayArrow,
                         modifier = Modifier.weight(1f)
@@ -2288,6 +2323,117 @@ private fun DetailScreen(
                     InfoStat("Rating", String.format(java.util.Locale.US, "%.1f", media.rating), Modifier.weight(1f))
                 }
             }
+
+            if (isSeriesItem) {
+                item {
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Episodes",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (episodesLoading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = NeonCyan,
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Loading...",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (seasons.size > 1) {
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(seasons) { season ->
+                                GenreChip(
+                                    label = season.title,
+                                    selected = season.seasonNumber == selectedSeasonNum,
+                                    onClick = { selectedSeasonNum = season.seasonNumber }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val currentSeasonEpisodes = seasons.firstOrNull { it.seasonNumber == selectedSeasonNum }?.episodes.orEmpty()
+                if (currentSeasonEpisodes.isNotEmpty()) {
+                    items(currentSeasonEpisodes, key = { it.id }) { ep ->
+                        EpisodeItemCard(
+                            media = media,
+                            episode = ep,
+                            onPlayEpisode = {
+                                val epMedia = media.copy(
+                                    id = "${media.id}_s${ep.seasonNumber}e${ep.episodeNumber}",
+                                    title = "${media.title} - S${ep.seasonNumber} E${ep.episodeNumber}: ${ep.title}",
+                                    videoUrl = ep.videoUrl,
+                                    providerItemId = ep.data.ifBlank { media.providerItemId },
+                                    episodeNumber = ep.episodeNumber,
+                                    seasonNumber = ep.seasonNumber,
+                                    seriesId = media.id
+                                )
+                                MediaRegistry.register(epMedia)
+                                prefs.cacheMedia(epMedia)
+                                onPlay(epMedia)
+                            },
+                            onDownloadEpisode = {
+                                coroutineScope.launch {
+                                    Toast.makeText(context, "Resolving Episode ${ep.episodeNumber}...", Toast.LENGTH_SHORT).show()
+                                    val epMedia = media.copy(
+                                        id = "${media.id}_s${ep.seasonNumber}e${ep.episodeNumber}",
+                                        title = "${media.title} S${ep.seasonNumber}E${ep.episodeNumber}",
+                                        videoUrl = ep.videoUrl,
+                                        providerItemId = ep.data.ifBlank { media.providerItemId }
+                                    )
+                                    val streamUrl = catalog.resolve(epMedia, preferredQuality = "1080p")
+                                    if (!streamUrl.isNullOrBlank()) {
+                                        AppDownloader.enqueueDownload(context, streamUrl, "${media.title} - S${ep.seasonNumber}E${ep.episodeNumber}")
+                                        Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        )
+                    }
+                } else if (episodesLoading) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Loading seasons and episodes...",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
             if (related.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(26.dp))
@@ -2351,3 +2497,92 @@ private fun NotFoundScreen(onBack: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun EpisodeItemCard(
+    media: Media,
+    episode: Episode,
+    onPlayEpisode: () -> Unit,
+    onDownloadEpisode: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppPadding, vertical = 5.dp)
+            .clip(RoundedCornerShape(14.dp)),
+        color = CardSurface,
+        onClick = onPlayEpisode
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = NeonCyan.copy(alpha = 0.15f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "E${episode.episodeNumber}",
+                        color = NeonCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = episode.title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Season ${episode.seasonNumber} • Episode ${episode.episodeNumber}",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            IconButton(
+                onClick = onPlayEpisode,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(NeonCyan)
+            ) {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "Play Episode",
+                    tint = Midnight,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (media.source != "YouTube") {
+                IconButton(
+                    onClick = onDownloadEpisode,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                ) {
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = "Download Episode",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

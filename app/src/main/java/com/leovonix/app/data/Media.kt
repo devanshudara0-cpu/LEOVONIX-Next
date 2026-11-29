@@ -3,6 +3,25 @@ package com.leovonix.app.data
 import androidx.compose.runtime.Immutable
 
 @Immutable
+data class Episode(
+    val id: String,
+    val episodeNumber: Int,
+    val seasonNumber: Int = 1,
+    val title: String,
+    val overview: String = "",
+    val thumbnail: String = "",
+    val videoUrl: String = "",
+    val data: String = ""
+)
+
+@Immutable
+data class Season(
+    val seasonNumber: Int,
+    val title: String = "Season $seasonNumber",
+    val episodes: List<Episode> = emptyList()
+)
+
+@Immutable
 data class Media(
     val id: String,
     val title: String,
@@ -18,7 +37,12 @@ data class Media(
     val isNew: Boolean = false,
     val isLive: Boolean = false,
     val providerId: String? = null,
-    val providerItemId: String? = null
+    val providerItemId: String? = null,
+    val isSeries: Boolean = false,
+    val seasons: List<Season> = emptyList(),
+    val episodeNumber: Int? = null,
+    val seasonNumber: Int? = null,
+    val seriesId: String? = null
 ) {
     val durationLabel: String
         get() = when {
@@ -31,7 +55,7 @@ data class Media(
     val metaLine: String
         get() = buildList {
             if (year > 0) add(year.toString())
-            add(durationLabel)
+            if (isSeries || title.contains("Season", true)) add("Series") else add(durationLabel)
             add(genres.firstOrNull().orEmpty())
         }.filter { it.isNotBlank() }.joinToString("  •  ")
 

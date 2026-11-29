@@ -53,6 +53,19 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         removable = false
     ),
     ExtensionInfo(
+        id = "vegamovies",
+        name = "VegaMovies",
+        description = "4K Ultra HD & 1080p Hollywood and Bollywood releases with multi-audio & high-speed cloud streams.",
+        source = "VegaMovies",
+        icon = "movie_filter",
+        accent = 0xFF10B981,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        enabled = true,
+        removable = false
+    ),
+    ExtensionInfo(
         id = "youtube",
         name = "YouTube Movies & Trailers",
         description = "Stream high-definition movies, trailers, and video content directly inside LEOVONIX.",
@@ -115,6 +128,7 @@ fun mediaForExtension(extension: ExtensionInfo): List<Media> =
     when (extension.id) {
         "hindmoviez" -> demoCatalog.filter { it.source == "HindMoviez" }
         "hdhub4u" -> demoCatalog.filter { it.source == "HDHub4u" }
+        "vegamovies" -> demoCatalog.filter { it.source == "VegaMovies" }
         "youtube" -> demoCatalog.filter { it.source == "YouTube" }
         else -> emptyList()
     }

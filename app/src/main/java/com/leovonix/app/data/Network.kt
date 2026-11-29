@@ -5,6 +5,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -39,4 +41,25 @@ internal object Network {
             return response.body?.string().orEmpty()
         }
     }
+
+    suspend fun postJson(url: String, jsonBody: String, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val body = jsonBody.toRequestBody(mediaType)
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .post(body)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+            headers.forEach { (key, value) -> reqBuilder.header(key, value) }
+
+            val call = client.newCall(reqBuilder.build())
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code} for $url")
+                }
+                return@use response.body?.string().orEmpty()
+            }
+        }
 }
+

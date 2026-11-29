@@ -102,7 +102,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.widget.Toast
+import androidx.compose.material3.LinearProgressIndicator
 import coil3.compose.AsyncImage
+import com.leovonix.app.data.ActiveDownload
+import com.leovonix.app.data.AppDownloader
+import com.leovonix.app.data.DownloadedItem
 import com.leovonix.app.data.AppPreferences
 import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.ExtensionKind
@@ -214,7 +219,11 @@ fun LeoVoniXApp() {
             composable(Routes.Downloads) {
                 DownloadsScreen(
                     onOpenSettings = { navController.navigate(Routes.Settings) },
-                    onExplore = { navController.navigate(Routes.Home) }
+                    onExplore = { navController.navigate(Routes.Home) },
+                    onPlayOffline = { offlineMedia ->
+                        MediaRegistry.register(listOf(offlineMedia))
+                        navController.navigate(Routes.player(offlineMedia.id))
+                    }
                 )
             }
             composable(Routes.Settings) {
@@ -252,6 +261,7 @@ fun LeoVoniXApp() {
                     DetailScreen(
                         media = media,
                         prefs = prefs,
+                        catalog = catalog,
                         onBack = { navController.popBackStack() },
                         onPlay = { navController.navigate(Routes.player(media.id)) },
                         onOpenMedia = { navController.navigate(Routes.detail(it.id)) }
@@ -964,42 +974,210 @@ private fun LibraryScreen(
 @Composable
 private fun DownloadsScreen(
     onOpenSettings: () -> Unit,
-    onExplore: () -> Unit
+    onExplore: () -> Unit,
+    onPlayOffline: (Media) -> Unit
 ) {
+    val context = LocalContext.current
+    var downloadedItems by remember { mutableStateOf(emptyList<DownloadedItem>()) }
+    var activeDownloads by remember { mutableStateOf(emptyList<ActiveDownload>()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            downloadedItems = AppDownloader.getDownloadedItems(context)
+            activeDownloads = AppDownloader.getActiveDownloads(context)
+            delay(2000)
+        }
+    }
+
     ScreenBackground {
-        Column(modifier = Modifier.fillMaxSize()) {
-            BrandTopBar(onSettings = onOpenSettings)
-            Text(
-                text = "Downloads",
-                color = TextPrimary,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
-            )
-            EmptyState(
-                icon = Icons.Rounded.Download,
-                title = "No downloads yet",
-                message = "Cloud stream caching active. High-speed 4K HDR playback ready for all titles.",
-                actionLabel = "Browse movies",
-                onAction = onExplore
-            )
-            Surface(
-                modifier = Modifier
-                    .padding(horizontal = AppPadding)
-                    .fillMaxWidth(),
-                color = CardSurface,
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            item {
+                BrandTopBar(onSettings = onOpenSettings)
+                Text(
+                    text = "Downloads",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
+                )
+            }
+
+            if (activeDownloads.isNotEmpty()) {
+                item {
                     Text(
-                        text = "Tip: enable Data Saver in Settings to prefer lower bitrate streams on mobile data.",
+                        text = "ACTIVE DOWNLOADS (${activeDownloads.size})",
+                        color = NeonCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = AppPadding, vertical = 6.dp)
+                    )
+                }
+                items(activeDownloads, key = { it.id }) { dl ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 6.dp),
+                        color = CardSurface,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = dl.title,
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        AppDownloader.cancelDownload(context, dl.id)
+                                        activeDownloads = AppDownloader.getActiveDownloads(context)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = NeonMagenta)
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { dl.progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = NeonCyan,
+                                trackColor = Midnight
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${AppDownloader.formatFileSize(dl.bytesDownloaded)} / ${if (dl.totalBytes > 0) AppDownloader.formatFileSize(dl.totalBytes) else "..."}",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "${dl.progressPercent}%",
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(14.dp)) }
+            }
+
+            if (downloadedItems.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "SAVED OFFLINE (${downloadedItems.size})",
                         color = TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = AppPadding, vertical = 6.dp)
+                    )
+                }
+                items(downloadedItems, key = { it.id }) { item ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 6.dp),
+                        color = CardSurface,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(DeepSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Movie, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(26.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.sizeFormatted} • Offline ready",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val offlineMedia = Media(
+                                        id = item.id,
+                                        title = item.title,
+                                        year = 2026,
+                                        rating = 9.0,
+                                        durationMinutes = 0,
+                                        genres = listOf("Offline", "Downloaded"),
+                                        synopsis = "Locally downloaded video file.",
+                                        posterUrl = "",
+                                        backdropUrl = "",
+                                        videoUrl = item.file.absolutePath,
+                                        source = "Downloads",
+                                        providerId = "local",
+                                        providerItemId = item.file.absolutePath
+                                    )
+                                    onPlayOffline(offlineMedia)
+                                },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(NeonCyan.copy(alpha = 0.15f))
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Offline", tint = NeonCyan)
+                            }
+                            IconButton(
+                                onClick = {
+                                    AppDownloader.deleteDownloadedItem(item)
+                                    downloadedItems = AppDownloader.getDownloadedItems(context)
+                                    Toast.makeText(context, "Deleted from downloads", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = NeonMagenta.copy(alpha = 0.8f))
+                            }
+                        }
+                    }
+                }
+            } else if (activeDownloads.isEmpty()) {
+                item {
+                    EmptyState(
+                        icon = Icons.Rounded.Download,
+                        title = "No downloads yet",
+                        message = "Download any movie or episode by pressing the Download button on its detail page. Watch completely offline anytime.",
+                        actionLabel = "Browse movies",
+                        onAction = onExplore
                     )
                 }
             }
@@ -1900,10 +2078,14 @@ private fun ExtensionDetailScreen(
 private fun DetailScreen(
     media: Media,
     prefs: AppPreferences,
+    catalog: CatalogRepository,
     onBack: () -> Unit,
     onPlay: () -> Unit,
     onOpenMedia: (Media) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isDownloading by remember { mutableStateOf(false) }
     val inList = prefs.isInWatchlist(media.id)
     val related = remember(media.id) {
         (demoCatalog + MediaRegistry.bySource(media.source))
@@ -1986,7 +2168,8 @@ private fun DetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AppPadding, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     NeonButton(
                         text = "Play now",
@@ -1998,7 +2181,25 @@ private fun DetailScreen(
                         modifier = Modifier.weight(1f)
                     )
                     GhostButton(
-                        text = if (inList) "In My List" else "My List",
+                        text = if (isDownloading) "Resolving..." else "Download",
+                        onClick = {
+                            if (!isDownloading) {
+                                isDownloading = true
+                                coroutineScope.launch {
+                                    val streamUrl = if (media.videoUrl.isNotBlank()) media.videoUrl else catalog.resolve(media)
+                                    isDownloading = false
+                                    if (!streamUrl.isNullOrBlank()) {
+                                        AppDownloader.enqueueDownload(context, streamUrl, media.title)
+                                        Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        },
+                        icon = Icons.Rounded.Download
+                    )
+                    IconButton(
                         onClick = {
                             if (inList) {
                                 prefs.toggleWatchlist(media.id)
@@ -2008,8 +2209,17 @@ private fun DetailScreen(
                                 prefs.toggleWatchlist(media.id)
                             }
                         },
-                        icon = if (inList) Icons.Rounded.Check else Icons.Rounded.BookmarkBorder
-                    )
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(CardSurface)
+                    ) {
+                        Icon(
+                            if (inList) Icons.Rounded.Check else Icons.Rounded.BookmarkBorder,
+                            contentDescription = "My List",
+                            tint = if (inList) NeonCyan else Color.White
+                        )
+                    }
                 }
             }
             item {

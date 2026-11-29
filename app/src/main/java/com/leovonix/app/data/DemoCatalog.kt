@@ -30,7 +30,7 @@ val demoCatalog: List<Media> = listOf(
         videoUrl = "",
         source = "HindMoviez",
         providerId = "hindmoviez",
-        providerItemId = "https://v5.hindmovie.im/pushpa-2-the-rule-2024-hindi-480p-720p-1080p/",
+        providerItemId = "https://v5.hindmovie.im/pushpa-2-the-rule-2024-dual-audio-hindi-telugu-480p-720p-1080p/",
         isNew = true
     ),
     Media(

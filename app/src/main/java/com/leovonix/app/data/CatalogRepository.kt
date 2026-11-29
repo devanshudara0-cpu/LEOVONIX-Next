@@ -51,7 +51,16 @@ class CatalogRepository(private val store: ExtensionStore) {
             }
         }
 
-        // 2. Query extension if configured
+        // 2. If media has HDHub4u page URL, resolve directly
+        if (media.providerId == "hdhub4u" && !media.providerItemId.isNullOrBlank()) {
+            val stream = HDHub4uScraper.resolveStream(media.providerItemId)
+            if (!stream.isNullOrBlank()) {
+                MediaRegistry.updateVideoUrl(media.id, stream)
+                return stream
+            }
+        }
+
+        // 3. Query extension if configured
         val providerId = media.providerId?.takeIf { it.isNotBlank() }
         val extension = if (providerId != null) store.extensionById(providerId) else null
         var url: String? = null
@@ -64,13 +73,22 @@ class CatalogRepository(private val store: ExtensionStore) {
             }
         }
 
-        // 3. Smart Parallel Fallback: Search HindMoviez by title if stream still empty
+        // 4. Smart Fallback: Search HindMoviez then HDHub4u by title if stream still empty
         if (url.isNullOrBlank()) {
             val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
-            val matches = runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
-            val target = matches.firstOrNull { !it.providerItemId.isNullOrBlank() }
-            if (target != null) {
-                url = HindMoviezScraper.resolveStream(target.providerItemId!!)
+            val hindMatches = runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
+            val hindTarget = hindMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
+            if (hindTarget != null) {
+                url = HindMoviezScraper.resolveStream(hindTarget.providerItemId!!)
+            }
+        }
+
+        if (url.isNullOrBlank()) {
+            val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
+            val hdhubMatches = runCatching { HDHub4uScraper.search(cleanTitle) }.getOrDefault(emptyList())
+            val hdhubTarget = hdhubMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
+            if (hdhubTarget != null) {
+                url = HDHub4uScraper.resolveStream(hdhubTarget.providerItemId!!)
             }
         }
 

@@ -1694,7 +1694,7 @@ private fun ExtensionsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.Cloud,
+                                Icons.Rounded.Widgets,
                                 contentDescription = null,
                                 tint = NeonCyan,
                                 modifier = Modifier.size(28.dp)
@@ -2084,8 +2084,8 @@ private fun ExtensionCard(
 
 private fun extensionIcon(name: String): ImageVector = when (name) {
     "movie" -> Icons.Rounded.Movie
-    "cloud" -> Icons.Rounded.Cloud
-    "anime" -> Icons.Rounded.AutoAwesome
+    "cloud" -> Icons.Rounded.Public
+    "anime" -> Icons.Rounded.Star
     "public" -> Icons.Rounded.Public
     "live" -> Icons.Rounded.LiveTv
     "archive" -> Icons.Rounded.Public

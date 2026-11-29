@@ -225,8 +225,8 @@ object StremioProvider {
         val base = normalizeBase(extension.url.orEmpty())
         val manifest = fetchManifest(base)
         val catalogs = manifest.catalogs
-            .filter { it.type == "movie" || it.type == "series" }
-            .sortedBy { if (it.type == "movie") 0 else 1 }
+            .filter { it.type == "movie" || it.type == "series" || it.type == "anime" }
+            .sortedBy { when (it.type) { "movie" -> 0; "series" -> 1; "anime" -> 2; else -> 3 } }
         val result = mutableListOf<Media>()
         for (catalog in catalogs.take(3)) {
             if (catalog.id.isBlank()) continue
@@ -251,7 +251,7 @@ object StremioProvider {
         val base = normalizeBase(extension.url.orEmpty())
         val manifest = fetchManifest(base)
         val catalogs = manifest.catalogs
-            .filter { (it.type == "movie" || it.type == "series") && it.extras.any { extra -> extra.equals("search", true) } }
+            .filter { (it.type == "movie" || it.type == "series" || it.type == "anime") && it.extras.any { extra -> extra.equals("search", true) } }
         val result = mutableListOf<Media>()
         for (catalog in catalogs.take(4)) {
             runCatching {
@@ -292,7 +292,7 @@ object StremioProvider {
             year = parseYear(release),
             rating = rating,
             durationMinutes = parseDurationMinutes(meta.optString("runtime")),
-            genres = genres.distinct().take(3).ifEmpty { listOf(if (type == "series") "Series" else "Movie") },
+            genres = genres.distinct().take(3).ifEmpty { listOf(when (type) { "series" -> "Series"; "anime" -> "Anime"; else -> "Movie" }) },
             synopsis = cleanText(meta.optString("description"), 700).ifBlank { "From ${extension.name}." },
             posterUrl = poster,
             backdropUrl = background,

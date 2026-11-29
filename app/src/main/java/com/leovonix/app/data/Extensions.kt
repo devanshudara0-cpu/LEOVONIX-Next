@@ -27,28 +27,46 @@ data class ExtensionInfo(
 
 val builtInExtensions: List<ExtensionInfo> = listOf(
     ExtensionInfo(
-        id = "originals",
-        name = "LEOVONIX Originals",
-        description = "Hand-picked in-house films, trailers, and demo titles with full subtitle and audio controls.",
-        source = "LEOVONIX Originals",
+        id = "cinemeta",
+        name = "Movies & Series",
+        description = "Live global catalog covering every Hollywood, Bollywood, Netflix, Prime & OTT title with IMDb ratings and cast.",
+        source = "Movies & Series",
         icon = "movie",
-        accent = 0xFF00E5FF
+        accent = 0xFF00E5FF,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.STREMIO,
+        url = "https://v3-cinemeta.strem.io",
+        enabled = true,
+        removable = false
     ),
     ExtensionInfo(
-        id = "open-movies",
-        name = "Open Movies",
-        description = "Public open-movie classics from Blender and friends. Great for testing playback and seeking.",
-        source = "Open Movies",
+        id = "anime-kitsu",
+        name = "Anime Universe",
+        description = "Live anime catalog covering all classic, ongoing, subbed & dubbed anime series and movies.",
+        source = "Anime Universe",
         icon = "public",
-        accent = 0xFFFF2E88
+        accent = 0xFFFF2E88,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.STREMIO,
+        url = "https://anime-kitsu.strem.fun",
+        enabled = true,
+        removable = false
     ),
     ExtensionInfo(
-        id = "hls-lab",
-        name = "HLS Test Lab",
-        description = "Adaptive HLS streams from Mux and Apple for quality switching, live playback, and ABR testing.",
-        source = "HLS Test Lab",
+        id = "leovonix-iptv",
+        name = "Live TV Channels",
+        description = "Live TV broadcasts, news, sports, and entertainment streams.",
+        source = "Live TV",
         icon = "live",
-        accent = 0xFF8B5CF6
+        accent = 0xFFF59E0B,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.M3U,
+        url = "https://iptv-org.github.io/iptv/languages/hin.m3u",
+        enabled = true,
+        removable = false
     ),
     ExtensionInfo(
         id = "internet-archive",
@@ -59,7 +77,9 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         accent = 0xFF22C55E,
         version = "1.0.0",
         author = "Internet Archive",
-        kind = ExtensionKind.INTERNET_ARCHIVE
+        kind = ExtensionKind.INTERNET_ARCHIVE,
+        enabled = true,
+        removable = false
     )
 )
 

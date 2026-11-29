@@ -16,11 +16,15 @@ class ExtensionStore(context: Context) {
     var customExtensions by mutableStateOf(loadCustom())
         private set
 
+    private var disabledIds by mutableStateOf(loadDisabled())
+
     val extensions: List<ExtensionInfo>
-        get() = builtInExtensions + customExtensions
+        get() = builtInExtensions.map { 
+            if (it.id in disabledIds) it.copy(enabled = false) else it 
+        } + customExtensions
 
     val remoteExtensions: List<ExtensionInfo>
-        get() = extensions.filter { it.enabled && it.kind != ExtensionKind.BUILT_IN }
+        get() = extensions.filter { it.enabled }
 
     fun extensionById(id: String): ExtensionInfo? = extensions.firstOrNull { it.id == id }
 
@@ -42,6 +46,7 @@ class ExtensionStore(context: Context) {
             version = manifest.version,
             author = "Stremio addon",
             kind = ExtensionKind.STREMIO,
+            category = "Hollywood 4K",
             url = base,
             enabled = true,
             removable = true
@@ -72,6 +77,7 @@ class ExtensionStore(context: Context) {
             version = "1.0.0",
             author = "Custom playlist",
             kind = ExtensionKind.M3U,
+            category = "Live TV & Sports",
             url = trimmed,
             enabled = true,
             removable = true
@@ -81,11 +87,25 @@ class ExtensionStore(context: Context) {
     }
 
     fun toggle(id: String) {
-        val index = customExtensions.indexOfFirst { it.id == id }
-        if (index < 0) return
-        val updated = customExtensions.toMutableList()
-        updated[index] = updated[index].copy(enabled = !updated[index].enabled)
-        saveCustom(updated)
+        val customIdx = customExtensions.indexOfFirst { it.id == id }
+        if (customIdx >= 0) {
+            val updated = customExtensions.toMutableList()
+            updated[customIdx] = updated[customIdx].copy(enabled = !updated[customIdx].enabled)
+            saveCustom(updated)
+            return
+        }
+        val next = disabledIds.toMutableSet()
+        if (id in next) next.remove(id) else next.add(id)
+        saveDisabled(next)
+        disabledIds = next
+    }
+
+    private fun loadDisabled(): Set<String> {
+        return prefs.getStringSet(KEY_DISABLED, emptySet()) ?: emptySet()
+    }
+
+    private fun saveDisabled(set: Set<String>) {
+        prefs.edit().putStringSet(KEY_DISABLED, set).apply()
     }
 
     fun remove(id: String) {
@@ -149,5 +169,6 @@ class ExtensionStore(context: Context) {
 
     private companion object {
         const val KEY_CUSTOM = "custom_extensions"
+        const val KEY_DISABLED = "disabled_servers"
     }
 }

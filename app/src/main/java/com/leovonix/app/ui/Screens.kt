@@ -600,13 +600,13 @@ private fun ExtensionPromo(extensionCount: Int, onOpenExtensions: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "$extensionCount extensions installed",
+                    text = "$extensionCount LEOVONIX Cloud Servers Active",
                     color = TextPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Internet Archive, Stremio addons, and IPTV playlists",
+                    text = "Official Bollywood, 4K Hollywood, Anime & Live Sports servers",
                     color = TextSecondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -1279,7 +1279,7 @@ private fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Rounded.Widgets,
                     title = "Manage extensions",
-                    subtitle = "${builtInExtensions.size} built-in • Internet Archive, HLS, Open Movies",
+                    subtitle = "${builtInExtensions.size} LEOVONIX Servers • Bollywood, 4K Hollywood, Anime, Live TV",
                     onClick = onManageExtensions
                 )
             }
@@ -1640,8 +1640,26 @@ private fun ExtensionsScreen(
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<ExtensionInfo?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+
     val extensions = store.extensions
-    val remoteCount = store.remoteExtensions.size
+    val activeCount = remember(extensions) { extensions.count { it.enabled } }
+
+    val categories = remember(extensions) {
+        listOf("All") + extensions.map { it.category }.distinct()
+    }
+
+    val filteredExtensions = remember(extensions, searchQuery, selectedCategory) {
+        extensions.filter { ext ->
+            val matchesCategory = selectedCategory == "All" || ext.category == selectedCategory
+            val matchesSearch = searchQuery.isBlank() ||
+                ext.name.contains(searchQuery, ignoreCase = true) ||
+                ext.description.contains(searchQuery, ignoreCase = true) ||
+                ext.source.contains(searchQuery, ignoreCase = true)
+            matchesCategory && matchesSearch
+        }
+    }
 
     ScreenBackground {
         LazyColumn(
@@ -1649,7 +1667,7 @@ private fun ExtensionsScreen(
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { SimpleTopBar(title = "Extensions", onBack = onBack) }
+            item { SimpleTopBar(title = "LEOVONIX Servers", onBack = onBack) }
             item {
                 Box(
                     modifier = Modifier
@@ -1658,9 +1676,10 @@ private fun ExtensionsScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(NeonViolet.copy(alpha = 0.3f), CardSurface)
+                                listOf(NeonCyan.copy(alpha = 0.22f), CardSurface)
                             )
                         )
+                        .border(1.dp, NeonCyan.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
                         .padding(18.dp)
                 ) {
                     Row(
@@ -1671,25 +1690,25 @@ private fun ExtensionsScreen(
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(NeonViolet.copy(alpha = 0.2f)),
+                                .background(NeonCyan.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.Widgets,
+                                Icons.Rounded.Cloud,
                                 contentDescription = null,
-                                tint = NeonViolet,
+                                tint = NeonCyan,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${extensions.size} extensions • $remoteCount live",
+                                text = "${extensions.size} LEOVONIX Servers • $activeCount Active",
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Internet Archive, Stremio addons, and IPTV playlists pull real catalogs.",
+                                text = "Official 4K, Bollywood, Anime & Live TV cloud servers by Devanshu (@Dara_OG)",
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -1697,15 +1716,57 @@ private fun ExtensionsScreen(
                     }
                 }
             }
-            items(extensions, key = { it.id }) { extension ->
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding),
+                    placeholder = { Text("Filter ${extensions.size} servers (Vega, Bolly, Anime, IPTV)…", color = TextSecondary) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonCyan.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.1f),
+                        focusedContainerColor = CardSurface,
+                        unfocusedContainerColor = CardSurface,
+                        cursorColor = NeonCyan,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+            }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppPadding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(categories) { cat ->
+                        val count = if (cat == "All") extensions.size else extensions.count { it.category == cat }
+                        GenreChip(
+                            label = "$cat ($count)",
+                            selected = cat == selectedCategory,
+                            onClick = { selectedCategory = cat }
+                        )
+                    }
+                }
+            }
+            items(filteredExtensions, key = { it.id }) { extension ->
                 ExtensionCard(
                     extension = extension,
                     onClick = { onOpenExtension(extension) },
-                    onToggle = if (extension.removable) {
-                        { store.toggle(extension.id) }
-                    } else {
-                        null
-                    },
+                    onToggle = { store.toggle(extension.id) },
                     onRemove = if (extension.removable) {
                         { removeTarget = extension }
                     } else {
@@ -1930,13 +1991,7 @@ private fun ExtensionCard(
     onRemove: (() -> Unit)? = null
 ) {
     val accent = Color(extension.accent)
-    val staticItems = remember(extension.id) { mediaForExtension(extension).size }
-    val countLabel = when (extension.kind) {
-        ExtensionKind.BUILT_IN -> "$staticItems titles"
-        ExtensionKind.INTERNET_ARCHIVE -> "Live catalog"
-        ExtensionKind.STREMIO -> "Stremio addon"
-        ExtensionKind.M3U -> "IPTV playlist"
-    }
+    val countLabel = extension.category
 
     Box(
         modifier = Modifier
@@ -1997,7 +2052,7 @@ private fun ExtensionCard(
             ) {
                 SourcePill(source = countLabel, accent = accent)
                 SourcePill(
-                    source = if (extension.enabled) "Enabled" else "Disabled",
+                    source = if (extension.enabled) "ONLINE • ACTIVE" else "DISABLED",
                     accent = if (extension.enabled) SuccessGreen else TextSecondary
                 )
                 Spacer(Modifier.weight(1f))
@@ -2029,6 +2084,8 @@ private fun ExtensionCard(
 
 private fun extensionIcon(name: String): ImageVector = when (name) {
     "movie" -> Icons.Rounded.Movie
+    "cloud" -> Icons.Rounded.Cloud
+    "anime" -> Icons.Rounded.AutoAwesome
     "public" -> Icons.Rounded.Public
     "live" -> Icons.Rounded.LiveTv
     "archive" -> Icons.Rounded.Public

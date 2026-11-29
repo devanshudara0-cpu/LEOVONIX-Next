@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -46,7 +46,25 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LEOVONIX-v1.0.1
+          name: LEOVONIX-v2.0.0
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        with:
+          tag_name: v2.0.0
+          name: LEOVONIX v2.0.0 - 70 Official Cloud Servers
+          body: |
+            ## LEOVONIX v2.0.0 Official Release
+            - 🚀 **70 Official LEOVONIX Cloud Servers** (Bollywood 4K, Hollywood, Anime, Hindi Cartoons, Live Sports)
+            - ⚡ **Zero Donation Popups & Neutralized Links**
+            - 🔍 **Instant Server Search & Multi-Category Filters**
+            - 📱 **Smooth 120Hz Hardware Accelerated Player**
+            - 👑 **Author:** Devanshu (@Dara_OG) / LEOVONIX
+          files: app/build/outputs/apk/release/app-release.apk
+          draft: false
+          prerelease: false
+

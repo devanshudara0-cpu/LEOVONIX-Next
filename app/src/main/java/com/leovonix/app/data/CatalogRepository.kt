@@ -9,6 +9,7 @@ class CatalogRepository(private val store: ExtensionStore) {
     suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.id) {
         "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
         "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
+        "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
         "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList()).ifEmpty { mediaForExtension(extension) }
         else -> when (extension.kind) {
             ExtensionKind.BUILT_IN -> mediaForExtension(extension)

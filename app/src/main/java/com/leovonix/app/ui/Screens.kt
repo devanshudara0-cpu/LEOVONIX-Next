@@ -327,10 +327,6 @@ private fun HomeScreen(
     onOpenExtensions: () -> Unit,
     onOpenLibrary: () -> Unit
 ) {
-    val remoteIds = remember(store.customExtensions) { store.remoteExtensions.map { it.id } }
-    var liveSections by remember { mutableStateOf<List<LiveSection>>(emptyList()) }
-    var liveLoading by remember { mutableStateOf(false) }
-    var liveError by remember { mutableStateOf<String?>(null) }
     val continueItems = remember(prefs.progressRevision) {
         (demoCatalog + prefs.cachedMedia())
             .distinctBy { it.id }
@@ -341,30 +337,6 @@ private fun HomeScreen(
             .map { it.first }
     }
 
-    LaunchedEffect(remoteIds) {
-        if (remoteIds.isEmpty()) {
-            liveSections = emptyList()
-            liveError = null
-            return@LaunchedEffect
-        }
-        liveLoading = true
-        liveError = null
-        val loaded = coroutineScope {
-            store.remoteExtensions.map { extension ->
-                async {
-                    LiveSection(
-                        extension = extension,
-                        items = runCatching { catalog.home(extension) }.getOrDefault(emptyList())
-                            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
-                    )
-                }
-            }.awaitAll()
-        }.filter { it.items.isNotEmpty() }
-        liveSections = loaded
-        liveLoading = false
-        if (loaded.isEmpty()) liveError = "Live extensions returned no titles. Check your connection or extension settings."
-    }
-
     ScreenBackground {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -372,96 +344,6 @@ private fun HomeScreen(
         ) {
             item { BrandTopBar(onSettings = onOpenSettings) }
             item { HeroPager(onOpenMedia = onOpenMedia) }
-            if (liveLoading) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppPadding, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = NeonCyan,
-                            strokeWidth = 2.dp
-                        )
-                        Text(
-                            text = "Pulling live catalogs…",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-            if (liveSections.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(22.dp))
-                    SectionHeader(
-                        title = "Live from Extensions",
-                        actionLabel = "Manage",
-                        onAction = onOpenExtensions
-                    )
-                }
-                liveSections.forEach { section ->
-                    item {
-                        Text(
-                            text = "From ${section.extension.name}",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = AppPadding, vertical = 8.dp)
-                        )
-                    }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = AppPadding, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(section.items.take(12), key = { it.id }) { media ->
-                                PosterCard(
-                                    media = media,
-                                    onClick = { onOpenMedia(media) },
-                                    modifier = Modifier.width(142.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            liveError?.let { message ->
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .padding(horizontal = AppPadding, vertical = 8.dp)
-                            .fillMaxWidth(),
-                        color = CardSurface,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonMagenta)
-                            Text(
-                                text = message,
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Manage",
-                                color = NeonCyan,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onOpenExtensions)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
             item {
                 Spacer(Modifier.height(24.dp))
                 SectionHeader(
@@ -544,13 +426,6 @@ private fun HomeScreen(
                         )
                     }
                 }
-            }
-            item {
-                Spacer(Modifier.height(16.dp))
-                ExtensionPromo(
-                    extensionCount = store.extensions.size,
-                    onOpenExtensions = onOpenExtensions
-                )
             }
         }
     }
@@ -756,11 +631,18 @@ private fun SearchScreen(
     var remoteResults by remember { mutableStateOf<List<Media>>(emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
-    val genres = remember {
-        listOf("All", "4K UHD", "1080p FHD", "Action", "Sci-Fi", "Drama", "Thriller", "Animation", "Comedy", "YouTube")
+    val filters = remember {
+        listOf("All", "HindMoviez", "VegaMovies", "YouTube", "4K UHD", "1080p FHD")
     }
     fun matchesFilter(media: Media, filter: String): Boolean {
         if (filter == "All") return true
+        if (filter == "HindMoviez") return media.source.equals("HindMoviez", ignoreCase = true)
+        if (filter == "VegaMovies") return media.source.equals("VegaMovies", ignoreCase = true)
+        if (filter == "YouTube") {
+            return media.providerId == "youtube" ||
+                media.id.startsWith("yt:") ||
+                media.source.equals("YouTube", ignoreCase = true)
+        }
         if (filter == "4K UHD") {
             return media.title.contains("4k", ignoreCase = true) ||
                 media.title.contains("2160p", ignoreCase = true) ||
@@ -770,30 +652,18 @@ private fun SearchScreen(
             return media.title.contains("1080p", ignoreCase = true) ||
                 media.genres.any { it.contains("1080", ignoreCase = true) }
         }
-        if (filter == "YouTube") {
-            return media.providerId == "youtube" ||
-                media.id.startsWith("yt:") ||
-                media.source.equals("YouTube", ignoreCase = true)
-        }
         return media.genres.any { it.equals(filter, ignoreCase = true) }
     }
-    val demoResults = remember(query, selectedGenre) {
-        demoCatalog.filter { media ->
-            val matchesQuery = query.isBlank() ||
-                media.title.contains(query, ignoreCase = true) ||
-                media.genres.any { it.contains(query, ignoreCase = true) }
-            matchesQuery && matchesFilter(media, selectedGenre)
-        }
-    }
-    val results = remember(demoResults, remoteResults, selectedGenre, query) {
-        val baseList = if (query.trim().length >= 2) {
-            (remoteResults + demoResults).distinctBy { it.id }
-        } else {
-            (demoResults + remoteResults).distinctBy { it.id }
-        }
-        baseList
+
+    val results = remember(remoteResults, selectedGenre, query) {
+        if (query.trim().length < 2) emptyList()
+        else remoteResults
             .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
             .filter { matchesFilter(it, selectedGenre) }
+    }
+
+    val trendingSearches = remember {
+        listOf("Game of Thrones", "Avengers", "Stree 2", "Pushpa 2", "Off Campus", "Stranger Things", "Demon Slayer", "Solo Leveling")
     }
 
     LaunchedEffect(query) {
@@ -823,7 +693,7 @@ private fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AppPadding),
-                placeholder = { Text("Search movies, genres, extensions", color = TextSecondary) },
+                placeholder = { Text("Search movies, series, YouTube…", color = TextSecondary) },
                 leadingIcon = {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan)
                 },
@@ -852,11 +722,11 @@ private fun SearchScreen(
                 contentPadding = PaddingValues(horizontal = AppPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(genres) { genre ->
+                items(filters) { f ->
                     GenreChip(
-                        label = genre,
-                        selected = genre == selectedGenre,
-                        onClick = { selectedGenre = genre }
+                        label = f,
+                        selected = f == selectedGenre,
+                        onClick = { selectedGenre = f }
                     )
                 }
             }
@@ -873,46 +743,178 @@ private fun SearchScreen(
                         strokeWidth = 2.dp
                     )
                     Text(
-                        text = "Searching extensions…",
+                        text = "Searching across extensions…",
                         color = TextSecondary,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
             } else if (remoteError != null && query.length >= 2) {
                 Text(
-                    text = "Extension search failed. Showing local results.",
+                    text = "Extension search failed. Check network.",
                     color = NeonMagenta,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
                 )
             }
-            if (results.isEmpty()) {
+
+            if (query.trim().length < 2) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = NeonCyan.copy(alpha = 0.4f),
+                        modifier = Modifier.size(54.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Search Movies & Web Series",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Results appear categorized by extension",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(28.dp))
+                    Text(
+                        text = "TRENDING SEARCHES",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(trendingSearches) { term ->
+                            Surface(
+                                color = CardSurface,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.clickable { query = term }
+                            ) {
+                                Text(
+                                    text = term,
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (results.isEmpty() && !remoteLoading) {
                 EmptyState(
                     icon = Icons.Rounded.Search,
-                    title = "No results",
-                    message = "Try a different title or genre. Internet Archive and installed addons are searchable too."
+                    title = "No results found",
+                    message = "Try searching with a shorter title like \"GoT\" or \"Avengers\"."
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = AppPadding,
-                        end = AppPadding,
-                        top = 12.dp,
-                        bottom = 24.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    items(results, key = { it.id }) { media ->
-                        PosterCard(
-                            media = media,
-                            onClick = { onOpenMedia(media) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                val hindResults = results.filter { it.source == "HindMoviez" }
+                val vegaResults = results.filter { it.source == "VegaMovies" }
+                val ytResults = results.filter { it.source == "YouTube" }
+                val otherResults = results.filter { it.source != "HindMoviez" && it.source != "VegaMovies" && it.source != "YouTube" }
+
+                if (selectedGenre != "All") {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(start = AppPadding, end = AppPadding, top = 12.dp, bottom = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        items(results, key = { it.id }) { media ->
+                            PosterCard(
+                                media = media,
+                                onClick = { onOpenMedia(media) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        if (hindResults.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(8.dp))
+                                SectionHeader(title = "HindMoviez (${hindResults.size})")
+                            }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(hindResults, key = { it.id }) { item ->
+                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (vegaResults.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(16.dp))
+                                SectionHeader(title = "VegaMovies 4K/1080p (${vegaResults.size})")
+                            }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(vegaResults, key = { it.id }) { item ->
+                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (ytResults.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(16.dp))
+                                SectionHeader(title = "YouTube (${ytResults.size})")
+                            }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(ytResults, key = { it.id }) { item ->
+                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (otherResults.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(16.dp))
+                                SectionHeader(title = "Other Sources (${otherResults.size})")
+                            }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = AppPadding, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(otherResults, key = { it.id }) { item ->
+                                        PosterCard(media = item, onClick = { onOpenMedia(item) }, modifier = Modifier.width(142.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1554,6 +1556,83 @@ private fun languageLabel(code: String): String = when (code) {
 }
 
 @Composable
+private fun DownloadQualityDialog(
+    mediaTitle: String,
+    onSelectQuality: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val qualities = listOf(
+        "4K" to "4K Ultra HD (2160p)",
+        "1080p" to "1080p Full HD (Recommended)",
+        "720p" to "720p HD (Balanced)",
+        "480p" to "480p SD (Data Saver)"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = {
+            Text(
+                text = "Select Download Quality",
+                color = TextPrimary,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = mediaTitle,
+                    color = NeonCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                qualities.forEach { (qKey, label) ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectQuality(qKey)
+                                onDismiss()
+                            },
+                        color = ElevatedSurface,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (qKey == "1080p") NeonCyan else TextPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (qKey == "1080p") FontWeight.Bold else FontWeight.Normal
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = if (qKey == "1080p") NeonCyan else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            GhostButton(text = "Cancel", onClick = onDismiss)
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
 private fun ExtensionsScreen(
     store: ExtensionStore,
     onBack: () -> Unit,
@@ -2123,11 +2202,13 @@ private fun DetailScreen(
     var seasons by remember(media.id) { mutableStateOf(media.seasons) }
     var selectedSeasonNum by remember(media.id) { mutableIntStateOf(1) }
     var episodesLoading by remember(media.id) { mutableStateOf(false) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
+    var downloadTarget by remember { mutableStateOf<Media?>(null) }
 
     val isSeriesItem = media.isSeries || media.title.contains("Season", true) || media.title.contains("Series", true) || seasons.isNotEmpty()
 
     LaunchedEffect(media.id) {
-        if (isSeriesItem && seasons.isEmpty()) {
+        if (isSeriesItem && (seasons.isEmpty() || seasons.all { it.episodes.isEmpty() })) {
             episodesLoading = true
             val loaded = runCatching { catalog.loadEpisodes(media) }.getOrDefault(emptyList())
             seasons = loaded
@@ -2243,21 +2324,10 @@ private fun DetailScreen(
                     )
                     if (media.source != "YouTube") {
                         GhostButton(
-                            text = if (isDownloading) "Resolving..." else "Download",
+                            text = "Download",
                             onClick = {
-                                if (!isDownloading) {
-                                    isDownloading = true
-                                    coroutineScope.launch {
-                                        val streamUrl = if (media.videoUrl.isNotBlank()) media.videoUrl else catalog.resolve(media, preferredQuality = "1080p")
-                                        isDownloading = false
-                                        if (!streamUrl.isNullOrBlank()) {
-                                            AppDownloader.enqueueDownload(context, streamUrl, media.title)
-                                            Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
+                                downloadTarget = media
+                                showDownloadDialog = true
                             },
                             icon = Icons.Rounded.Download
                         )
@@ -2372,7 +2442,22 @@ private fun DetailScreen(
                                 GenreChip(
                                     label = season.title,
                                     selected = season.seasonNumber == selectedSeasonNum,
-                                    onClick = { selectedSeasonNum = season.seasonNumber }
+                                    onClick = {
+                                        selectedSeasonNum = season.seasonNumber
+                                        val curEps = seasons.firstOrNull { it.seasonNumber == season.seasonNumber }?.episodes.orEmpty()
+                                        if (curEps.isEmpty()) {
+                                            coroutineScope.launch {
+                                                episodesLoading = true
+                                                val loadedEps = catalog.loadSeasonEpisodes(media, season.seasonNumber)
+                                                if (loadedEps.isNotEmpty()) {
+                                                    seasons = seasons.map { s ->
+                                                        if (s.seasonNumber == season.seasonNumber) s.copy(episodes = loadedEps) else s
+                                                    }
+                                                }
+                                                episodesLoading = false
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -2400,22 +2485,14 @@ private fun DetailScreen(
                                 onPlay(epMedia)
                             },
                             onDownloadEpisode = {
-                                coroutineScope.launch {
-                                    Toast.makeText(context, "Resolving Episode ${ep.episodeNumber}...", Toast.LENGTH_SHORT).show()
-                                    val epMedia = media.copy(
-                                        id = "${media.id}_s${ep.seasonNumber}e${ep.episodeNumber}",
-                                        title = "${media.title} S${ep.seasonNumber}E${ep.episodeNumber}",
-                                        videoUrl = ep.videoUrl,
-                                        providerItemId = ep.data.ifBlank { media.providerItemId }
-                                    )
-                                    val streamUrl = catalog.resolve(epMedia, preferredQuality = "1080p")
-                                    if (!streamUrl.isNullOrBlank()) {
-                                        AppDownloader.enqueueDownload(context, streamUrl, "${media.title} - S${ep.seasonNumber}E${ep.episodeNumber}")
-                                        Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
+                                val epMedia = media.copy(
+                                    id = "${media.id}_s${ep.seasonNumber}e${ep.episodeNumber}",
+                                    title = "${media.title} S${ep.seasonNumber}E${ep.episodeNumber}",
+                                    videoUrl = ep.videoUrl,
+                                    providerItemId = ep.data.ifBlank { media.providerItemId }
+                                )
+                                downloadTarget = epMedia
+                                showDownloadDialog = true
                             }
                         )
                     }
@@ -2456,6 +2533,28 @@ private fun DetailScreen(
                     }
                 }
             }
+        }
+
+        if (showDownloadDialog && downloadTarget != null) {
+            val dlMedia = downloadTarget!!
+            DownloadQualityDialog(
+                mediaTitle = dlMedia.title,
+                onSelectQuality = { q ->
+                    showDownloadDialog = false
+                    coroutineScope.launch {
+                        Toast.makeText(context, "Resolving $q stream for download...", Toast.LENGTH_SHORT).show()
+                        val streamUrl = if (dlMedia.videoUrl.isNotBlank() && q == "1080p") dlMedia.videoUrl
+                                        else catalog.resolve(dlMedia, preferredQuality = q)
+                        if (!streamUrl.isNullOrBlank()) {
+                            AppDownloader.enqueueDownload(context, streamUrl, "${dlMedia.title} [$q]")
+                            Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Could not resolve stream for $q", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onDismiss = { showDownloadDialog = false }
+            )
         }
     }
 }

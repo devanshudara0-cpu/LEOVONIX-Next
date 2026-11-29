@@ -51,79 +51,109 @@ object HindMoviezScraper {
         list
     }
 
+    private val seasonLinksCache = java.util.concurrent.ConcurrentHashMap<String, Map<Int, List<String>>>()
+
     suspend fun loadEpisodes(pageUrl: String): List<Season> = withContext(Dispatchers.IO) {
         runCatching {
             val html = Network.getText(pageUrl, mapOf("Referer" to domain))
-            val mvlinks = Regex("""href="([^"]*(?:mvlink\.blog/web/\d+|mvlink\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
-            val joshLinks = Regex("""href="([^"]*(?:episode\.joshapp\.blog/\d+|joshapp\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
+            val seasonMvMap = mutableMapOf<Int, MutableList<String>>()
 
-            if (mvlinks.isEmpty() && joshLinks.isEmpty()) return@withContext emptyList()
-
-            val seasonsMap = mutableMapOf<Int, MutableList<Episode>>()
-
-            // 1. Process mvlinks (e.g. Off Campus)
-            if (mvlinks.isNotEmpty()) {
-                val targetMv = mvlinks.lastOrNull() ?: mvlinks.first()
-                val mHtml = Network.getText(targetMv, mapOf("Referer" to pageUrl))
-                val epMatches = Regex("""<a[^>]+href="([^"]*hshare\.lol/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(mHtml)
-                var num = 1
-                for (m in epMatches) {
-                    val link = m.groupValues[1]
-                    val txt = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
-                    if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
-                    val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
-                        ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
-                        ?: num
-                    val sNum = Regex("""\.S0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-                    val ep = Episode(
-                        id = "ep:$sNum:$epNum:${link.hashCode()}",
-                        episodeNumber = epNum,
-                        seasonNumber = sNum,
-                        title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
-                        data = link
-                    )
-                    seasonsMap.getOrPut(sNum) { mutableListOf() }.add(ep)
-                    num++
-                }
-            }
-
-            // 2. Process joshLinks (e.g. Campus Diaries)
-            if (joshLinks.isNotEmpty() && seasonsMap.isEmpty()) {
-                for (jl in joshLinks) {
-                    val jHtml = Network.getText(jl, mapOf("Referer" to pageUrl))
-                    val title = Regex("""<title>([^<]+)</title>""").find(jHtml)?.groupValues?.get(1).orEmpty()
-                    val sNum = Regex("""\.S0*(\d+)""", RegexOption.IGNORE_CASE).find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-                    if (seasonsMap.containsKey(sNum)) continue
-
-                    val boldMatches = Regex("""<a[^>]+href="([^"]*boldb\.site/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(jHtml)
-                    var num = 1
-                    val epList = mutableListOf<Episode>()
-                    for (bm in boldMatches) {
-                        val link = bm.groupValues[1]
-                        val txt = bm.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
-                        if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
-                        val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
-                            ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
-                            ?: num
-                        epList.add(Episode(
-                            id = "ep:$sNum:$epNum:${link.hashCode()}",
-                            episodeNumber = epNum,
-                            seasonNumber = sNum,
-                            title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
-                            data = link
-                        ))
-                        num++
-                    }
-                    if (epList.isNotEmpty()) {
-                        seasonsMap[sNum] = epList
+            // 1. Group links by heading (e.g. Season 1, Season 2, ...)
+            val sections = html.split(Regex("(?i)<h[2-4][^>]*>"))
+            for (sec in sections) {
+                val heading = sec.substringBefore("</").lowercase()
+                val sNum = Regex("""season\s*0*(\d+)""").find(heading)?.groupValues?.get(1)?.toIntOrNull()
+                if (sNum != null) {
+                    val links = Regex("""href="([^"]*(?:mvlink\.blog/web/\d+|mvlink\.blog/\d+|episode\.joshapp\.blog/\d+))"""").findAll(sec).map { it.groupValues[1] }.toList()
+                    if (links.isNotEmpty()) {
+                        seasonMvMap.getOrPut(sNum) { mutableListOf() }.addAll(links)
                     }
                 }
             }
 
-            seasonsMap.map { (sNum, eps) ->
-                Season(seasonNumber = sNum, title = "Season $sNum", episodes = eps.sortedBy { it.episodeNumber })
-            }.sortedBy { it.seasonNumber }
+            // Fallback: if no season headings found, gather all mvlinks or joshLinks
+            if (seasonMvMap.isEmpty()) {
+                val mvlinks = Regex("""href="([^"]*(?:mvlink\.blog/web/\d+|mvlink\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
+                val joshLinks = Regex("""href="([^"]*(?:episode\.joshapp\.blog/\d+|joshapp\.blog/\d+))"""").findAll(html).map { it.groupValues[1] }.toList()
+                if (mvlinks.isNotEmpty()) seasonMvMap[1] = mvlinks.toMutableList()
+                else if (joshLinks.isNotEmpty()) seasonMvMap[1] = joshLinks.toMutableList()
+            }
+
+            if (seasonMvMap.isEmpty()) return@withContext emptyList()
+            seasonLinksCache[pageUrl] = seasonMvMap
+
+            val availableSeasonNumbers = seasonMvMap.keys.sorted()
+            val initialSeasonNum = availableSeasonNumbers.first()
+            val initialEpisodes = fetchEpisodesForSeason(pageUrl, initialSeasonNum, seasonMvMap[initialSeasonNum].orEmpty())
+
+            // Return all available seasons with initial episodes populated
+            availableSeasonNumbers.map { sNum ->
+                val eps = if (sNum == initialSeasonNum) initialEpisodes else emptyList()
+                Season(seasonNumber = sNum, title = "Season $sNum", episodes = eps)
+            }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun loadSeasonEpisodes(pageUrl: String, targetSeason: Int): List<Episode> = withContext(Dispatchers.IO) {
+        val cachedMap = seasonLinksCache[pageUrl] ?: runCatching {
+            loadEpisodes(pageUrl)
+            seasonLinksCache[pageUrl]
+        }.getOrNull() ?: emptyMap()
+
+        val links = cachedMap[targetSeason].orEmpty()
+        if (links.isEmpty()) return@withContext emptyList()
+        fetchEpisodesForSeason(pageUrl, targetSeason, links)
+    }
+
+    private suspend fun fetchEpisodesForSeason(pageUrl: String, seasonNum: Int, links: List<String>): List<Episode> {
+        val episodes = mutableListOf<Episode>()
+        val targetLink = links.firstOrNull { it.contains("1080p", ignoreCase = true) }
+            ?: links.lastOrNull()
+            ?: links.firstOrNull()
+            ?: return emptyList()
+
+        if (targetLink.contains("joshapp")) {
+            val jHtml = runCatching { Network.getText(targetLink, mapOf("Referer" to pageUrl)) }.getOrNull() ?: return emptyList()
+            val boldMatches = Regex("""<a[^>]+href="([^"]*boldb\.site/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(jHtml)
+            var num = 1
+            for (bm in boldMatches) {
+                val link = bm.groupValues[1]
+                val txt = bm.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+                if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
+                val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: num
+                episodes += Episode(
+                    id = "ep:$seasonNum:$epNum:${link.hashCode()}",
+                    episodeNumber = epNum,
+                    seasonNumber = seasonNum,
+                    title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
+                    data = link
+                )
+                num++
+            }
+        } else {
+            val mHtml = runCatching { Network.getText(targetLink, mapOf("Referer" to pageUrl)) }.getOrNull() ?: return emptyList()
+            val epMatches = Regex("""<a[^>]+href="([^"]*hshare\.lol/\?id=[^"]+)"[^>]*>([\s\S]*?)</a>""").findAll(mHtml)
+            var num = 1
+            for (m in epMatches) {
+                val link = m.groupValues[1]
+                val txt = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+                if (txt.contains("batch", true) || txt.contains("zip", true) || txt.contains("pack", true)) continue
+                val epNum = Regex("""(?:Episode|EP|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""\.S\d+E0*(\d+)""", RegexOption.IGNORE_CASE).find(link)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: num
+                episodes += Episode(
+                    id = "ep:$seasonNum:$epNum:${link.hashCode()}",
+                    episodeNumber = epNum,
+                    seasonNumber = seasonNum,
+                    title = "Episode $epNum" + if (txt.isNotBlank() && !txt.equals("Episode $epNum", true)) " - $txt" else "",
+                    data = link
+                )
+                num++
+            }
+        }
+        return episodes.sortedBy { it.episodeNumber }
     }
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {

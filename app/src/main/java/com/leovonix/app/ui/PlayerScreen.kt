@@ -127,10 +127,39 @@ fun PlayerScreen(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val httpDataSourceFactory = remember {
+        androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            .setConnectTimeoutMs(45_000)
+            .setReadTimeoutMs(45_000)
+            .setAllowCrossProtocolRedirects(true)
+            .setKeepPostFor302Redirects(true)
+            .setDefaultRequestProperties(mapOf(
+                "Referer" to "https://v5.hindmovie.im/",
+                "Accept" to "*/*"
+            ))
+    }
+    val loadControl = remember {
+        androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                30_000,
+                180_000,
+                2_000,
+                4_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+    }
+    val mediaSourceFactory = remember(httpDataSourceFactory) {
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpDataSourceFactory)
+    }
 
-    val exoPlayer = remember(media.id) { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember(media.id) {
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build()
+    }
 
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -211,6 +240,14 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(playerError: PlaybackException) {
+                val lastPos = exoPlayer.currentPosition
+                if (lastPos > 1000L) {
+                    // CDN timeout or drop: seamlessly retry from current position
+                    exoPlayer.prepare()
+                    exoPlayer.seekTo(lastPos)
+                    exoPlayer.play()
+                    return
+                }
                 error = "Source unavailable. ${playerError.localizedMessage ?: "The stream could not be opened."}"
                 isBuffering = false
                 resolving = false
@@ -239,6 +276,13 @@ fun PlayerScreen(
             resolving = false
             isBuffering = false
             error = "No playable stream was returned by ${media.source}."
+            return@LaunchedEffect
+        }
+        val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (currentUri == url) {
+            // Stream URL is unchanged (HLS variant switched via trackSelectionParameters)
+            resolving = false
+            isBuffering = false
             return@LaunchedEffect
         }
         val currentSeek = exoPlayer.currentPosition.takeIf { it > 1000L } ?: 0L
@@ -365,123 +409,31 @@ fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(locked, duration, size) {
+                .onSizeChanged { size = it }
+                .pointerInput(locked) {
                     if (locked) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            dragMode = 0
-                            dragTotal = Offset.Zero
-                            dragStartX = offset.x
-                            dragStartPosition = exoPlayer.currentPosition
-                            dragStartBrightness = window?.attributes?.screenBrightness
-                                ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                            dragStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        },
-                        onDrag = { _, dragAmount ->
-                            dragTotal += dragAmount
-                            if (dragMode == 0) {
-                                if (abs(dragTotal.x) > 28f && abs(dragTotal.x) > abs(dragTotal.y)) {
-                                    dragMode = 1
-                                } else if (abs(dragTotal.y) > 28f && abs(dragTotal.y) > abs(dragTotal.x)) {
-                                    dragMode = if (dragStartX < size.width / 2f) 2 else 3
-                                }
-                            }
-                            when (dragMode) {
-                                1 -> if (duration > 0L) {
-                                    val delta = (dragTotal.x / size.width.coerceAtLeast(1)) * duration * 2
-                                    val target = (dragStartPosition + delta.toLong())
-                                        .coerceIn(0L, duration)
-                                    exoPlayer.seekTo(target)
-                                    position = target
-                                    dragText = "Seek ${formatTime(target)}"
-                                }
-
-                                2 -> {
-                                    val start = if (dragStartBrightness < 0f) 0.5f else dragStartBrightness
-                                    val value = (start - dragTotal.y / size.height.coerceAtLeast(1))
-                                        .coerceIn(0.01f, 1f)
-                                    setBrightness(window, value)
-                                    dragText = "Brightness ${(value * 100).roundToInt()}%"
-                                }
-
-                                3 -> {
-                                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                    val value = (dragStartVolume - dragTotal.y / size.height.coerceAtLeast(1) * max)
-                                        .roundToInt()
-                                        .coerceIn(0, max)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0)
-                                    val percent = if (max > 0) value * 100 / max else 0
-                                    dragText = "Volume $percent%"
-                                }
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            val screenWidth = size.width.toFloat().coerceAtLeast(1f)
+                            if (offset.x < screenWidth * 0.42f) {
+                                val newPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(newPos)
+                                doubleTapFeedback = "⏪ -10s"
+                            } else if (offset.x > screenWidth * 0.58f) {
+                                val safeDuration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
+                                val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(safeDuration)
+                                exoPlayer.seekTo(newPos)
+                                doubleTapFeedback = "+10s ⏩"
+                            } else {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             }
                         },
-                        onDragEnd = {
-                            dragMode = 0
-                            dragText = null
-                        },
-                        onDragCancel = {
-                            dragMode = 0
-                            dragText = null
+                        onTap = {
+                            controlsVisible = !controlsVisible
                         }
                     )
                 }
-        ) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left 45% -> Double tap to rewind 10s
-                Box(
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .fillMaxSize()
-                        .pointerInput(locked) {
-                            if (locked) return@pointerInput
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    val newPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    exoPlayer.seekTo(newPos)
-                                    doubleTapFeedback = "⏪ -10s"
-                                },
-                                onTap = {
-                                    controlsVisible = !controlsVisible
-                                }
-                            )
-                        }
-                )
-                // Middle 10% -> Tap to toggle controls
-                Box(
-                    modifier = Modifier
-                        .weight(0.10f)
-                        .fillMaxSize()
-                        .pointerInput(locked) {
-                            if (locked) return@pointerInput
-                            detectTapGestures(
-                                onTap = {
-                                    controlsVisible = !controlsVisible
-                                }
-                            )
-                        }
-                )
-                // Right 45% -> Double tap to forward 10s
-                Box(
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .fillMaxSize()
-                        .pointerInput(locked) {
-                            if (locked) return@pointerInput
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    val safeDuration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
-                                    val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(safeDuration)
-                                    exoPlayer.seekTo(newPos)
-                                    doubleTapFeedback = "+10s ⏩"
-                                },
-                                onTap = {
-                                    controlsVisible = !controlsVisible
-                                }
-                            )
-                        }
-                )
-            }
-        }
+        )
 
         if (isBuffering && error == null) {
             Column(
@@ -961,35 +913,45 @@ private fun YouTubePlayer(
         AndroidView(
             factory = { ctx ->
                 android.webkit.WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.loadWithOverviewMode = true
-                    settings.useWideViewPort = true
-                    settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                     setBackgroundColor(android.graphics.Color.BLACK)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        databaseEnabled = true
+                        mediaPlaybackRequiresUserGesture = false
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                        allowContentAccess = true
+                        allowFileAccess = true
+                        mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    }
                     webChromeClient = android.webkit.WebChromeClient()
-                    webViewClient = android.webkit.WebViewClient()
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                            return false
+                        }
+                    }
                     val embedHtml = """
                         <!DOCTYPE html>
                         <html>
                         <head>
                           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
                           <style>
-                            * { margin: 0; padding: 0; box-sizing: border-box; background: #000; }
-                            html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
-                            iframe { width: 100vw; height: 100vh; border: none; }
+                            html, body { margin:0; padding:0; width:100%; height:100%; background-color:#000000; overflow:hidden; }
+                            iframe { width:100%; height:100%; border:none; }
                           </style>
                         </head>
                         <body>
-                          <iframe src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&controls=1&rel=0&modestbranding=1&playsinline=1"
+                          <iframe src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&modestbranding=1&rel=0&enablejsapi=1"
                                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                                   allowfullscreen>
                           </iframe>
                         </body>
                         </html>
                     """.trimIndent()
-                    loadDataWithBaseURL("https://www.youtube-nocookie.com", embedHtml, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "UTF-8", null)
                 }
             },
             modifier = Modifier.fillMaxSize()

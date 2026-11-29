@@ -178,6 +178,23 @@ class CatalogRepository(private val store: ExtensionStore) {
         return emptyList()
     }
 
+    suspend fun loadSeasonEpisodes(media: Media, seasonNumber: Int): List<Episode> {
+        val existing = media.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.episodes.orEmpty()
+        if (existing.isNotEmpty()) return existing
+
+        if (media.providerId == "hindmoviez" && !media.providerItemId.isNullOrBlank()) {
+            val episodes = HindMoviezScraper.loadSeasonEpisodes(media.providerItemId, seasonNumber)
+            if (episodes.isNotEmpty()) {
+                val updated = media.seasons.map { s ->
+                    if (s.seasonNumber == seasonNumber) s.copy(episodes = episodes) else s
+                }
+                MediaRegistry.updateSeasons(media.id, updated)
+                return episodes
+            }
+        }
+        return emptyList()
+    }
+
     suspend fun resolve(media: Media, preferredQuality: String = "1080p"): String? {
         val qualityKey = if (preferredQuality == "Auto" || preferredQuality.isBlank()) "1080p" else preferredQuality
 

@@ -108,6 +108,8 @@ import coil3.compose.AsyncImage
 import com.leovonix.app.data.ActiveDownload
 import com.leovonix.app.data.AppDownloader
 import com.leovonix.app.data.DownloadedItem
+import com.leovonix.app.data.Episode
+import com.leovonix.app.data.Season
 import com.leovonix.app.data.AppPreferences
 import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.ExtensionKind

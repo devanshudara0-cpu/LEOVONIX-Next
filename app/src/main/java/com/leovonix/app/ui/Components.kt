@@ -275,17 +275,33 @@ fun PosterCard(
                     .align(Alignment.TopStart)
                     .padding(8.dp)
             )
-            if (media.isNew || media.isLive) {
+            val badgeText = when {
+                media.isLive -> "LIVE"
+                media.providerId == "youtube" || media.id.startsWith("yt:") || media.source.equals("YouTube", true) -> "YT"
+                media.title.contains("4K", ignoreCase = true) || media.title.contains("2160p", ignoreCase = true) -> "4K"
+                media.title.contains("1080p", ignoreCase = true) -> "1080p"
+                media.isNew -> "NEW"
+                else -> null
+            }
+            if (badgeText != null) {
+                val badgeColor = when (badgeText) {
+                    "LIVE" -> NeonMagenta
+                    "YT" -> Color(0xFFFF0033)
+                    "4K" -> Gold
+                    "1080p" -> NeonCyan
+                    else -> NeonCyan
+                }
+                val textColor = if (badgeText == "YT") Color.White else Midnight
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
-                    color = if (media.isLive) NeonMagenta else NeonCyan,
+                    color = badgeColor,
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = if (media.isLive) "LIVE" else "NEW",
-                        color = Midnight,
+                        text = badgeText,
+                        color = textColor,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)

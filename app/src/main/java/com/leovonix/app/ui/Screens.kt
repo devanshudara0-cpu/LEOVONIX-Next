@@ -754,21 +754,41 @@ private fun SearchScreen(
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
     val genres = remember {
-        listOf("All", "Action", "Sci-Fi", "Drama", "Thriller", "Animation", "Comedy", "Mystery", "Documentary")
+        listOf("All", "4K UHD", "1080p FHD", "Action", "Sci-Fi", "Drama", "Thriller", "Animation", "Comedy", "YouTube")
+    }
+    fun matchesFilter(media: Media, filter: String): Boolean {
+        if (filter == "All") return true
+        if (filter == "4K UHD") {
+            return media.title.contains("4k", ignoreCase = true) ||
+                media.title.contains("2160p", ignoreCase = true) ||
+                media.genres.any { it.contains("4k", ignoreCase = true) || it.contains("2160", ignoreCase = true) }
+        }
+        if (filter == "1080p FHD") {
+            return media.title.contains("1080p", ignoreCase = true) ||
+                media.genres.any { it.contains("1080", ignoreCase = true) }
+        }
+        if (filter == "YouTube") {
+            return media.providerId == "youtube" ||
+                media.id.startsWith("yt:") ||
+                media.source.equals("YouTube", ignoreCase = true)
+        }
+        return media.genres.any { it.equals(filter, ignoreCase = true) }
     }
     val demoResults = remember(query, selectedGenre) {
         demoCatalog.filter { media ->
             val matchesQuery = query.isBlank() ||
                 media.title.contains(query, ignoreCase = true) ||
                 media.genres.any { it.contains(query, ignoreCase = true) }
-            val matchesGenre = selectedGenre == "All" || selectedGenre in media.genres
-            matchesQuery && matchesGenre
+            matchesQuery && matchesFilter(media, selectedGenre)
         }
     }
-    val results = remember(demoResults, remoteResults, selectedGenre) {
-        (demoResults + remoteResults.filter {
-            selectedGenre == "All" || selectedGenre in it.genres
-        }).distinctBy { it.id }
+    val results = remember(demoResults, remoteResults, selectedGenre, query) {
+        val baseList = if (query.trim().length >= 2) {
+            (remoteResults + demoResults).distinctBy { it.id }
+        } else {
+            (demoResults + remoteResults).distinctBy { it.id }
+        }
+        baseList.filter { matchesFilter(it, selectedGenre) }
     }
 
     LaunchedEffect(query) {
@@ -2172,33 +2192,42 @@ private fun DetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NeonButton(
-                        text = "Play now",
+                        text = if (media.source == "YouTube") "Watch on YouTube" else "Play now",
                         onClick = {
-                            prefs.cacheMedia(media)
-                            onPlay()
+                            if (media.source == "YouTube" || media.videoUrl.contains("youtube.com")) {
+                                runCatching {
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(media.videoUrl))
+                                    context.startActivity(intent)
+                                }
+                            } else {
+                                prefs.cacheMedia(media)
+                                onPlay()
+                            }
                         },
                         icon = Icons.Rounded.PlayArrow,
                         modifier = Modifier.weight(1f)
                     )
-                    GhostButton(
-                        text = if (isDownloading) "Resolving..." else "Download",
-                        onClick = {
-                            if (!isDownloading) {
-                                isDownloading = true
-                                coroutineScope.launch {
-                                    val streamUrl = if (media.videoUrl.isNotBlank()) media.videoUrl else catalog.resolve(media)
-                                    isDownloading = false
-                                    if (!streamUrl.isNullOrBlank()) {
-                                        AppDownloader.enqueueDownload(context, streamUrl, media.title)
-                                        Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
+                    if (media.source != "YouTube") {
+                        GhostButton(
+                            text = if (isDownloading) "Resolving..." else "Download",
+                            onClick = {
+                                if (!isDownloading) {
+                                    isDownloading = true
+                                    coroutineScope.launch {
+                                        val streamUrl = if (media.videoUrl.isNotBlank()) media.videoUrl else catalog.resolve(media, preferredQuality = "1080p")
+                                        isDownloading = false
+                                        if (!streamUrl.isNullOrBlank()) {
+                                            AppDownloader.enqueueDownload(context, streamUrl, media.title)
+                                            Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "Unable to resolve download link", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        icon = Icons.Rounded.Download
-                    )
+                            },
+                            icon = Icons.Rounded.Download
+                        )
+                    }
                     IconButton(
                         onClick = {
                             if (inList) {

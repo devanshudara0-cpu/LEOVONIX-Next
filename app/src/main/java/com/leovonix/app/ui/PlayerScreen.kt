@@ -93,6 +93,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -141,6 +142,8 @@ fun PlayerScreen(
     val resumeFraction = remember(media.id) { prefs.progressFor(media.id) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var dragText by remember { mutableStateOf<String?>(null) }
+    var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
+    var audioTracks by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
@@ -177,6 +180,29 @@ fun PlayerScreen(
                 }
             }
 
+            override fun onTracksChanged(tracks: Tracks) {
+                val list = mutableListOf<Pair<String, String>>()
+                list += "original" to "Default / Original"
+                list += "hi" to "हिंदी (Hindi)"
+                list += "en" to "English"
+                list += "te" to "తెలుగు (Telugu)"
+                list += "ta" to "தமிழ் (Tamil)"
+                list += "ja" to "日本語 (Japanese)"
+                for (group in tracks.groups) {
+                    if (group.type == C.TRACK_TYPE_AUDIO) {
+                        for (i in 0 until group.length) {
+                            val format = group.getTrackFormat(i)
+                            val lang = format.language?.lowercase()
+                            val label = format.label ?: format.language ?: "Audio ${i + 1}"
+                            if (!lang.isNullOrBlank() && list.none { it.first.equals(lang, true) }) {
+                                list += lang to label
+                            }
+                        }
+                    }
+                }
+                audioTracks = list.distinctBy { it.first }
+            }
+
             override fun onPlayerError(playerError: PlaybackException) {
                 error = "Source unavailable. ${playerError.localizedMessage ?: "The stream could not be opened."}"
                 isBuffering = false
@@ -193,12 +219,23 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(exoPlayer, media.id, retryKey) {
+    LaunchedEffect(exoPlayer, media.id, retryKey, quality) {
         resolving = true
         error = null
         isBuffering = true
+
+        if (media.source == "YouTube" || media.videoUrl.contains("youtube.com") || media.videoUrl.contains("youtu.be")) {
+            runCatching {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(media.videoUrl))
+                context.startActivity(intent)
+            }
+            onBack()
+            return@LaunchedEffect
+        }
+
         val url = runCatching {
-            if (media.videoUrl.isNotBlank()) media.videoUrl else catalog.resolve(media)
+            if (media.videoUrl.isNotBlank() && quality == "Auto") media.videoUrl
+            else catalog.resolve(media, preferredQuality = quality)
         }.getOrNull()
         if (url.isNullOrBlank()) {
             resolving = false
@@ -206,10 +243,19 @@ fun PlayerScreen(
             error = "No playable stream was returned by ${media.source}."
             return@LaunchedEffect
         }
+        val currentSeek = exoPlayer.currentPosition.takeIf { it > 1000L } ?: 0L
         exoPlayer.setMediaItem(buildMediaItem(media, url, prefs.subtitleLanguage))
         exoPlayer.prepare()
+        if (currentSeek > 0L) exoPlayer.seekTo(currentSeek)
         exoPlayer.playWhenReady = true
         resolving = false
+    }
+
+    LaunchedEffect(doubleTapFeedback) {
+        if (doubleTapFeedback != null) {
+            delay(800)
+            doubleTapFeedback = null
+        }
     }
 
     LaunchedEffect(exoPlayer, media.id) {
@@ -383,9 +429,26 @@ fun PlayerScreen(
                 }
                 .pointerInput(locked) {
                     if (locked) return@pointerInput
-                    detectTapGestures {
-                        controlsVisible = !controlsVisible
-                    }
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            val width = size.width
+                            if (width > 0) {
+                                if (offset.x < width * 0.45f) {
+                                    val newPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(newPos)
+                                    doubleTapFeedback = "⏪ -10s"
+                                } else if (offset.x > width * 0.55f) {
+                                    val safeDuration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
+                                    val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(safeDuration)
+                                    exoPlayer.seekTo(newPos)
+                                    doubleTapFeedback = "+10s ⏩"
+                                }
+                            }
+                        },
+                        onTap = {
+                            controlsVisible = !controlsVisible
+                        }
+                    )
                 }
         )
 
@@ -407,6 +470,24 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
+            }
+        }
+
+        doubleTapFeedback?.let { feedback ->
+            Surface(
+                modifier = Modifier
+                    .align(if (feedback.contains("⏪")) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 48.dp),
+                color = Midnight.copy(alpha = 0.85f),
+                shape = CircleShape
+            ) {
+                Text(
+                    text = feedback,
+                    color = NeonCyan,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                )
             }
         }
 
@@ -545,13 +626,17 @@ fun PlayerScreen(
                         icon = Icons.Rounded.HighQuality,
                         contentDescription = "Quality",
                         options = listOf(
-                            "Auto" to "Auto",
-                            "1080p" to "1080p",
-                            "720p" to "720p",
-                            "480p" to "480p"
+                            "Auto" to "Auto (Best)",
+                            "4K" to "4K UHD (2160p)",
+                            "1080p" to "1080p Full HD",
+                            "720p" to "720p HD",
+                            "480p" to "480p SD"
                         ),
                         selectedValue = quality,
-                        onSelect = { quality = it }
+                        onSelect = { q ->
+                            quality = q
+                            android.widget.Toast.makeText(context, "Quality: $q", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     )
                     PlayerMenu(
                         icon = Icons.Rounded.Subtitles,
@@ -566,14 +651,25 @@ fun PlayerScreen(
                     )
                     PlayerMenu(
                         icon = Icons.Rounded.Audiotrack,
-                        contentDescription = "Audio",
-                        options = listOf(
-                            "original" to "Original",
+                        contentDescription = "Audio Language",
+                        options = if (audioTracks.isNotEmpty()) audioTracks else listOf(
+                            "original" to "Default / Original",
+                            "hi" to "हिंदी (Hindi)",
                             "en" to "English",
-                            "hi" to "हिंदी"
+                            "te" to "తెలుగు (Telugu)",
+                            "ta" to "தமிழ் (Tamil)",
+                            "ja" to "日本語 (Japanese)"
                         ),
                         selectedValue = prefs.audioLanguage,
-                        onSelect = prefs::updateAudioLanguage
+                        onSelect = { lang ->
+                            prefs.updateAudioLanguage(lang)
+                            val audioLang = if (lang == "original") null else lang
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                .setPreferredAudioLanguage(audioLang)
+                                .build()
+                            val label = audioTracks.firstOrNull { it.first == lang }?.second ?: lang
+                            android.widget.Toast.makeText(context, "Audio track: $label", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     )
                     PlayerMenu(
                         icon = Icons.Rounded.Speed,

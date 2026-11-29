@@ -80,6 +80,19 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         kind = ExtensionKind.INTERNET_ARCHIVE,
         enabled = true,
         removable = false
+    ),
+    ExtensionInfo(
+        id = "youtube",
+        name = "YouTube Movies & Trailers",
+        description = "Stream high-definition movies, trailers, and video content directly from YouTube.",
+        source = "YouTube",
+        icon = "video",
+        accent = 0xFFFF0000,
+        version = "1.0.0",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        enabled = true,
+        removable = false
     )
 )
 

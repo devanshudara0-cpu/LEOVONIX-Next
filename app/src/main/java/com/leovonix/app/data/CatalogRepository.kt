@@ -22,38 +22,87 @@ class CatalogRepository(private val store: ExtensionStore) {
         ExtensionKind.M3U -> M3uProvider.search(extension, query)
     }
 
+    private fun expandQuery(raw: String): List<String> {
+        val q = raw.trim()
+        val list = mutableListOf(q)
+        val lower = q.lowercase()
+        if (lower.contains("avanger")) {
+            list += q.replace("avanger", "avenger", ignoreCase = true)
+            list += q.replace("avanger", "avengers", ignoreCase = true)
+        }
+        if (lower == "avenger") {
+            list += "Avengers"
+        }
+        if (lower.contains("spiderman")) {
+            list += q.replace("spiderman", "spider-man", ignoreCase = true)
+        }
+        if (lower.contains("ironman")) {
+            list += q.replace("ironman", "iron man", ignoreCase = true)
+        }
+        return list.distinct()
+    }
+
     suspend fun search(query: String): List<Media> = coroutineScope {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
         val local = demoCatalog.filter { it.matches(trimmed) }
-        val hindDeferred = async { runCatching { HindMoviezScraper.search(trimmed) }.getOrDefault(emptyList()) }
-        val hdhubDeferred = async { runCatching { HDHub4uScraper.search(trimmed) }.getOrDefault(emptyList()) }
-        val remoteDeferred = store.remoteExtensions.map { extension ->
-            async {
-                runCatching { searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+        val queries = expandQuery(trimmed)
+
+        val hindDeferred = queries.map { q ->
+            async { runCatching { HindMoviezScraper.search(q) }.getOrDefault(emptyList()) }
+        }
+        val hdhubDeferred = queries.map { q ->
+            async { runCatching { HDHub4uScraper.search(q) }.getOrDefault(emptyList()) }
+        }
+        val ytDeferred = async { runCatching { YouTubeScraper.search(trimmed) }.getOrDefault(emptyList()) }
+
+        val remoteDeferred = store.remoteExtensions.flatMap { extension ->
+            queries.map { q ->
+                async { runCatching { searchExtension(extension, q) }.getOrDefault(emptyList()) }
             }
         }
-        val remote = remoteDeferred.awaitAll().flatten()
-        val result = (local + hindDeferred.await() + hdhubDeferred.await() + remote).distinctBy { it.id }
-        MediaRegistry.register(result)
-        result
+
+        val hindResults = hindDeferred.awaitAll().flatten()
+        val hdhubResults = hdhubDeferred.awaitAll().flatten()
+        val ytResults = ytDeferred.await()
+        val remoteResults = remoteDeferred.awaitAll().flatten()
+
+        val all = (local + hindResults + hdhubResults + remoteResults + ytResults).distinctBy { it.id }
+
+        // Rank results: exact match / contains query title first
+        val sorted = all.sortedByDescending { media ->
+            var score = 0
+            val lowerTitle = media.title.lowercase()
+            val lowerQ = trimmed.lowercase()
+            if (lowerTitle == lowerQ) score += 100
+            else if (lowerTitle.startsWith(lowerQ)) score += 50
+            else if (lowerTitle.contains(lowerQ)) score += 30
+            queries.forEach { q ->
+                if (lowerTitle.contains(q.lowercase())) score += 20
+            }
+            if (media.source == "HindMoviez" || media.source == "HDHub4u") score += 10
+            score
+        }
+
+        MediaRegistry.register(sorted)
+        sorted
     }
 
-    suspend fun resolve(media: Media): String? {
-        if (media.videoUrl.isNotBlank()) return media.videoUrl
+    suspend fun resolve(media: Media, preferredQuality: String = "1080p"): String? {
+        if (media.videoUrl.isNotBlank() && !media.videoUrl.startsWith("http://temp", true)) return media.videoUrl
 
-        // 1. If media has HindMoviez page URL, resolve directly
+        // 1. If media has HindMoviez page URL, resolve directly with preferred quality
         if (media.providerId == "hindmoviez" && !media.providerItemId.isNullOrBlank()) {
-            val stream = HindMoviezScraper.resolveStream(media.providerItemId)
+            val stream = HindMoviezScraper.resolveStream(media.providerItemId, preferredQuality)
             if (!stream.isNullOrBlank()) {
                 MediaRegistry.updateVideoUrl(media.id, stream)
                 return stream
             }
         }
 
-        // 2. If media has HDHub4u page URL, resolve directly
+        // 2. If media has HDHub4u page URL, resolve directly with preferred quality
         if (media.providerId == "hdhub4u" && !media.providerItemId.isNullOrBlank()) {
-            val stream = HDHub4uScraper.resolveStream(media.providerItemId)
+            val stream = HDHub4uScraper.resolveStream(media.providerItemId, preferredQuality)
             if (!stream.isNullOrBlank()) {
                 MediaRegistry.updateVideoUrl(media.id, stream)
                 return stream
@@ -73,13 +122,13 @@ class CatalogRepository(private val store: ExtensionStore) {
             }
         }
 
-        // 4. Smart Fallback: Search HindMoviez then HDHub4u by title if stream still empty
+        // 4. Smart Fallback: Search HindMoviez then HDHub4u by clean title
         if (url.isNullOrBlank()) {
             val cleanTitle = media.title.substringBefore(":").substringBefore("-").trim()
             val hindMatches = runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
             val hindTarget = hindMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
             if (hindTarget != null) {
-                url = HindMoviezScraper.resolveStream(hindTarget.providerItemId!!)
+                url = HindMoviezScraper.resolveStream(hindTarget.providerItemId!!, preferredQuality)
             }
         }
 
@@ -88,7 +137,7 @@ class CatalogRepository(private val store: ExtensionStore) {
             val hdhubMatches = runCatching { HDHub4uScraper.search(cleanTitle) }.getOrDefault(emptyList())
             val hdhubTarget = hdhubMatches.firstOrNull { !it.providerItemId.isNullOrBlank() }
             if (hdhubTarget != null) {
-                url = HDHub4uScraper.resolveStream(hdhubTarget.providerItemId!!)
+                url = HDHub4uScraper.resolveStream(hdhubTarget.providerItemId!!, preferredQuality)
             }
         }
 

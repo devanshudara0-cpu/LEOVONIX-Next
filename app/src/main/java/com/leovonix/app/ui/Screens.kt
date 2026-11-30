@@ -121,6 +121,7 @@ import com.leovonix.app.data.ExtensionInfo
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
 import com.leovonix.app.data.builtInExtensions
+import com.leovonix.app.data.appScope
 import com.leovonix.app.data.mediaById
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -174,6 +175,9 @@ fun LeoVoniXApp() {
     val route = backStackEntry?.destination?.route
     val mainRoutes = remember { setOf(Routes.Home, Routes.Search, Routes.Library, Routes.Downloads) }
     val showBottomBar = route in mainRoutes
+    LaunchedEffect(Unit) {
+        appScope.launch { extensionStore.refreshRemoteExtensions() }
+    }
 
     Scaffold(
         containerColor = Midnight,

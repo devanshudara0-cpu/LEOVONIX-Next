@@ -5,14 +5,11 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
-import java.net.URLEncoder
 
 class ExtensionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("leovonix_extensions", Context.MODE_PRIVATE)
@@ -21,22 +18,30 @@ class ExtensionStore(private val context: Context) {
         private set
 
     private var disabledIds by mutableStateOf(loadDisabled())
+    private var enabledOverrides by mutableStateOf(loadEnabled())
 
     val pluginLoader = PluginLoader(context)
     val leoVonixBridge = LeoVonixPluginBridge(context)
 
-    // Cache for remote plugins with timestamp
-    private var remotePluginsCache: List<ExtensionInfo>? = null
+    // Cache for remote plugins with timestamp (observable so the UI recomposes on refresh)
+    private var remotePluginsCache by mutableStateOf<List<ExtensionInfo>?>(null)
     private var remotePluginsCacheTime = 0L
     private val REMOTE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours
 
+    /** Pure getter — never triggers network or coroutine work. */
     val extensions: List<ExtensionInfo>
-        get() = (builtInExtensions + fetchRemoteExtensions() + customExtensions).map { ext ->
-            val userDisabled = ext.id in disabledIds
-            val builtInDefault = builtInExtensions.firstOrNull { it.id == ext.id }?.enabled ?: true
-            val shouldEnable = !userDisabled && (ext.enabled || builtInDefault)
-            if (userDisabled || !shouldEnable) ext.copy(enabled = false) else ext
-        }
+        get() = (builtInExtensions + remotePluginsCache.orEmpty() + customExtensions)
+            .distinctBy { it.id }
+            .map { ext ->
+                val enabled = when {
+                    ext.id in disabledIds -> false
+                    ext.id in enabledOverrides -> true
+                    builtInExtensions.any { it.id == ext.id } ->
+                        builtInExtensions.first { it.id == ext.id }.enabled
+                    else -> ext.enabled // respect stored custom state; unknown defaults OFF
+                }
+                ext.copy(enabled = enabled)
+            }
 
     val remoteExtensions: List<ExtensionInfo>
         get() = extensions.filter { it.enabled }
@@ -101,41 +106,52 @@ class ExtensionStore(private val context: Context) {
         extension
     }
 
+    /** Flip an extension ON/OFF and persist the explicit preference so it survives restarts. */
     fun toggle(id: String) {
-        val customIdx = customExtensions.indexOfFirst { it.id == id }
-        if (customIdx >= 0) {
-            val updated = customExtensions.toMutableList()
-            updated[customIdx] = updated[customIdx].copy(enabled = !updated[customIdx].enabled)
-            saveCustom(updated)
-            return
+        val currentlyEnabled = extensionById(id)?.enabled ?: false
+        val nextEnabled = !currentlyEnabled
+
+        val disabled = disabledIds.toMutableSet()
+        val enabled = enabledOverrides.toMutableSet()
+        if (nextEnabled) {
+            disabled.remove(id)
+            enabled.add(id)
+        } else {
+            enabled.remove(id)
+            disabled.add(id)
         }
-        val next = disabledIds.toMutableSet()
-        if (id in next) next.remove(id) else next.add(id)
-        saveDisabled(next)
-        disabledIds = next
+        disabledIds = disabled
+        enabledOverrides = enabled
+        saveDisabled(disabled)
+        saveEnabled(enabled)
     }
 
-    /** Fetch and sync remote plugins from GitHub plugins.json with cache-busting */
+    /** Fetch and sync remote plugins from GitHub plugins.json with cache-busting. */
     suspend fun refreshRemoteExtensions(forceRefresh: Boolean = false): List<ExtensionInfo> {
-        return withContext(Dispatchers.IO) {
-            if (!forceRefresh && remotePluginsCache != null && 
-                System.currentTimeMillis() - remotePluginsCacheTime < REMOTE_CACHE_TTL_MS) {
-                return@withContext remotePluginsCache!!
-            }
-            
-            val url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/plugins.json?v=${System.currentTimeMillis()}"
+        val cached = remotePluginsCache
+        if (!forceRefresh && cached != null &&
+            System.currentTimeMillis() - remotePluginsCacheTime < REMOTE_CACHE_TTL_MS) {
+            return cached
+        }
+
+        val url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/plugins.json?v=${System.currentTimeMillis()}"
+
+        val remoteList: List<ExtensionInfo>? = withContext(Dispatchers.IO) {
             try {
                 val json = Network.getText(url)
                 val array = JSONArray(json)
-                val remoteList = buildList {
+                buildList {
                     for (index in 0 until array.length()) {
                         val item = array.optJSONObject(index) ?: continue
                         val status = item.optInt("status", 0)
                         if (status != 1) continue // Skip disabled extensions
-                        
+
                         val id = item.optString("internalName", "").lowercase().replace(" ", "")
                         if (id.isBlank()) continue
-                        
+
+                        val builtIn = builtInExtensions.firstOrNull { it.id == id }
+                        val existing = customExtensions.firstOrNull { it.id == id }
+
                         val name = item.optString("name", "Extension")
                         val description = item.optString("description", "")
                         val source = item.optString("name", "Extension")
@@ -148,82 +164,45 @@ class ExtensionStore(private val context: Context) {
                         val category = item.optJSONArray("tvTypes")?.let { arr ->
                             (0 until arr.length()).map { arr.optString(it) }.joinToString(", ")
                         } ?: "Global"
-                        val url = item.optString("url", "").ifBlank { null }
-                        
-                        // Add to custom if it's a new remote extension
-                        if (!customExtensions.any { it.id == id } && !builtInExtensions.any { it.id == id }) {
-                            val newExt = ExtensionInfo(
+                        val remoteUrl = item.optString("url", "").ifBlank { null }
+
+                        // Preserve the stored enabled state. Brand-new remote entries default OFF;
+                        // explicit user overrides are applied by the `extensions` getter.
+                        val enabled = builtIn?.enabled ?: existing?.enabled ?: false
+
+                        add(
+                            ExtensionInfo(
                                 id = id,
-                                name = name,
-                                description = description,
-                                source = source,
-                                icon = icon,
-                                accent = accent,
-                                version = version,
-                                author = author,
+                                name = builtIn?.name ?: name,
+                                description = builtIn?.description ?: description,
+                                source = builtIn?.source ?: source,
+                                icon = builtIn?.icon ?: icon,
+                                accent = builtIn?.accent ?: accent,
+                                version = builtIn?.version ?: version,
+                                author = builtIn?.author ?: author,
                                 kind = ExtensionKind.PLUGIN_CS3,
-                                category = category,
-                                url = url,
-                                enabled = true,
+                                category = builtIn?.category ?: category,
+                                url = builtIn?.url ?: remoteUrl,
+                                enabled = enabled,
                                 removable = false
                             )
-                            saveCustom(customExtensions + newExt)
-                            add(newExt)
-                        } else if (customExtensions.any { it.id == id }) {
-                            // Update existing custom extension
-                            val idx = customExtensions.indexOfFirst { it.id == id }
-                            if (idx >= 0) {
-                                val updated = customExtensions.toMutableList()
-                                updated[idx] = updated[idx].copy(
-                                    name = name,
-                                    description = description,
-                                    source = source,
-                                    icon = icon,
-                                    url = url,
-                                    version = version,
-                                    category = category
-                                )
-                                saveCustom(updated)
-                            }
-                        }
-                        add(ExtensionInfo(
-                            id = id,
-                            name = name,
-                            description = description,
-                            source = source,
-                            icon = icon,
-                            accent = accent,
-                            version = version,
-                            author = author,
-                            kind = ExtensionKind.PLUGIN_CS3,
-                            category = category,
-                            url = url,
-                            enabled = true,
-                            removable = false
-                        ))
+                        )
                     }
                 }
-                
-                remotePluginsCache = remoteList
-                remotePluginsCacheTime = System.currentTimeMillis()
-                Log.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
-                remoteList
             } catch (e: Exception) {
                 Log.e("LEOVONIX_ExtStore", "Failed to fetch remote plugins: ${e.message}", e)
-                if (remotePluginsCache != null) remotePluginsCache!! else emptyList()
+                null
             }
         }
-    }
 
-    private fun fetchRemoteExtensions(): List<ExtensionInfo> {
-        // Trigger async refresh but return cached data immediately
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                refreshRemoteExtensions(false)
-            } catch (e: Exception) {
-                Log.w("LEOVONIX_ExtStore", "Background refresh failed: ${e.message}")
+        if (remoteList != null) {
+            withContext(Dispatchers.Main.immediate) {
+                remotePluginsCache = remoteList
+                remotePluginsCacheTime = System.currentTimeMillis()
             }
+            Log.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
         }
+
         return remotePluginsCache ?: emptyList()
     }
 
@@ -235,8 +214,20 @@ class ExtensionStore(private val context: Context) {
         prefs.edit().putStringSet(KEY_DISABLED, set).apply()
     }
 
+    private fun loadEnabled(): Set<String> {
+        return prefs.getStringSet(KEY_ENABLED, emptySet()) ?: emptySet()
+    }
+
+    private fun saveEnabled(set: Set<String>) {
+        prefs.edit().putStringSet(KEY_ENABLED, set).apply()
+    }
+
     fun remove(id: String) {
         saveCustom(customExtensions.filterNot { it.id == id })
+        val disabled = disabledIds.toMutableSet()
+        disabled.add(id)
+        disabledIds = disabled
+        saveDisabled(disabled)
     }
 
     private fun saveCustom(items: List<ExtensionInfo>) {
@@ -297,5 +288,6 @@ class ExtensionStore(private val context: Context) {
     private companion object {
         const val KEY_CUSTOM = "custom_extensions"
         const val KEY_DISABLED = "disabled_servers"
+        const val KEY_ENABLED = "enabled_servers"
     }
 }

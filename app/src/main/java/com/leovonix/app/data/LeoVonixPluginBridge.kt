@@ -3,6 +3,7 @@ package com.leovonix.app.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -270,12 +271,7 @@ class LeoVonixPluginBridge(
             return@withContext targetFile
         }
 
-        val client = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        val client = Network.client
 
         val request = okhttp3.Request.Builder()
             .url(url)
@@ -387,33 +383,43 @@ class LeoVonixPluginBridge(
                 override val mainPage: List<MainPageData> = mainPage
 
                 override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
-                    val method = providerClass.getMethod("getMainPage", Int::class.java, MainPageRequest::class.java)
-                    val result = method.invoke(provider, page, request)
-                    return parseHomePageResponse(result)
+                    return runCatching {
+                        val method = providerClass.getMethod("getMainPage", Int::class.java, MainPageRequest::class.java)
+                        val result = method.invoke(provider, page, request)
+                        parseHomePageResponse(result)
+                    }.getOrNull()
                 }
 
                 override suspend fun search(query: String): List<SearchResponse>? {
-                    val method = providerClass.getMethod("search", String::class.java)
-                    val result = method.invoke(provider, query)
-                    return parseSearchResponseList(result)
+                    return runCatching {
+                        val method = providerClass.getMethod("search", String::class.java)
+                        val result = method.invoke(provider, query)
+                        parseSearchResponseList(result)
+                    }.getOrNull()
                 }
 
                 override suspend fun search(query: String, page: Int): SearchResponseList? {
-                    val method = providerClass.getMethod("search", String::class.java, Int::class.java)
-                    val result = method.invoke(provider, query, page)
-                    return parseSearchResponseListPaged(result)
+                    return runCatching {
+                        val method = providerClass.getMethod("search", String::class.java, Int::class.java)
+                        val result = method.invoke(provider, query, page)
+                        parseSearchResponseListPaged(result)
+                    }.getOrNull()
                 }
 
                 override suspend fun quickSearch(query: String): List<SearchResponse>? {
-                    val method = providerClass.getMethod("quickSearch", String::class.java)
-                    val result = method.invoke(provider, query)
-                    return parseSearchResponseList(result)
+                    return runCatching {
+                        val method = providerClass.getMethod("quickSearch", String::class.java)
+                        val result = method.invoke(provider, query)
+                        parseSearchResponseList(result)
+                    }.getOrNull()
                 }
 
                 override suspend fun load(url: String): LoadResponse? {
-                    val method = providerClass.getMethod("load", String::class.java)
-                    val result = method.invoke(provider, url)
-                    return parseLoadResponse(result)
+                    return runCatching {
+                        val method = providerClass.getMethod("load", String::class.java)
+                        val result = method.invoke(provider, url)
+                        parseLoadResponse(result)
+                    }.getOrNull()
                 }
 
                 override suspend fun loadLinks(
@@ -422,32 +428,39 @@ class LeoVonixPluginBridge(
                     subtitleCallback: (SubtitleFile) -> Unit,
                     callback: (ExtractorLink) -> Unit
                 ): Boolean {
-                    val method = providerClass.getMethod(
-                        "loadLinks",
-                        String::class.java,
-                        Boolean::class.java,
-                        kotlin.Function1::class.java,
-                        kotlin.Function1::class.java
-                    )
-                    val result = method.invoke(provider, data, isCasting, subtitleCallback, callback)
-                    return result as? Boolean ?: false
+                    return runCatching {
+                        val method = providerClass.getMethod(
+                            "loadLinks",
+                            String::class.java,
+                            Boolean::class.java,
+                            kotlin.Function1::class.java,
+                            kotlin.Function1::class.java
+                        )
+                        val result = method.invoke(provider, data, isCasting, subtitleCallback, callback)
+                        result as? Boolean ?: false
+                    }.getOrDefault(false)
                 }
 
                 override suspend fun getLoadUrl(name: String, id: String): String? {
-                    val method = providerClass.getMethod("getLoadUrl", String::class.java, String::class.java)
-                    val result = method.invoke(provider, name, id)
-                    return result as? String
+                    return runCatching {
+                        val method = providerClass.getMethod("getLoadUrl", String::class.java, String::class.java)
+                        val result = method.invoke(provider, name, id)
+                        result as? String
+                    }.getOrNull()
                 }
 
                 override suspend fun extractorVerifierJob(extractorData: String?) {
-                    val method = providerClass.getMethod("extractorVerifierJob", String::class.java)
-                    method.invoke(provider, extractorData)
+                    runCatching {
+                        val method = providerClass.getMethod("extractorVerifierJob", String::class.java)
+                        method.invoke(provider, extractorData)
+                    }
                 }
 
                 override fun getVideoInterceptor(extractorLink: ExtractorLink): Any? {
-                    val method = providerClass.getMethod("getVideoInterceptor", ExtractorLink::class.java)
-                    val result = method.invoke(provider, extractorLink)
-                    return result
+                    return runCatching {
+                        val method = providerClass.getMethod("getVideoInterceptor", ExtractorLink::class.java)
+                        method.invoke(provider, extractorLink)
+                    }.getOrNull()
                 }
             }
         } catch (e: Exception) {
@@ -475,26 +488,32 @@ class LeoVonixPluginBridge(
                     subtitleCallback: (SubtitleFile) -> Unit,
                     callback: (ExtractorLink) -> Unit
                 ) {
-                    val method = extractorClass.getMethod(
-                        "getUrl",
-                        String::class.java,
-                        String::class.java,
-                        kotlin.Function1::class.java,
-                        kotlin.Function1::class.java
-                    )
-                    method.invoke(extractor, url, referer.orEmpty(), subtitleCallback, callback)
+                    runCatching {
+                        val method = extractorClass.getMethod(
+                            "getUrl",
+                            String::class.java,
+                            String::class.java,
+                            kotlin.Function1::class.java,
+                            kotlin.Function1::class.java
+                        )
+                        method.invoke(extractor, url, referer.orEmpty(), subtitleCallback, callback)
+                    }
                 }
 
                 override suspend fun getUrl(url: String, referer: String?): List<ExtractorLink>? {
-                    val method = extractorClass.getMethod("getUrl", String::class.java, String::class.java)
-                    val result = method.invoke(extractor, url, referer.orEmpty())
-                    return parseExtractorLinks(result)
+                    return runCatching {
+                        val method = extractorClass.getMethod("getUrl", String::class.java, String::class.java)
+                        val result = method.invoke(extractor, url, referer.orEmpty())
+                        parseExtractorLinks(result)
+                    }.getOrNull()
                 }
 
                 override fun getExtractorUrl(id: String): String {
-                    val method = extractorClass.getMethod("getExtractorUrl", String::class.java)
-                    val result = method.invoke(extractor, id)
-                    return result as? String ?: id
+                    return runCatching {
+                        val method = extractorClass.getMethod("getExtractorUrl", String::class.java)
+                        val result = method.invoke(extractor, id)
+                        result as? String ?: id
+                    }.getOrDefault(id)
                 }
             }
         } catch (e: Exception) {

@@ -4,15 +4,13 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -157,7 +155,7 @@ class CatalogRepository(
     }
 
     /** Built-in scrapers that run directly without waiting for .cs3 plugins */
-    private suspend fun runBuiltInScrapers(query: String): List<Media> = coroutineScope {
+    private suspend fun runBuiltInScrapers(query: String): List<Media> = supervisorScope {
         val deferred = listOf(
             async { runScraperSafe("HindMoviez", { HindMoviezScraper.search(query) }) },
             async { runScraperSafe("HDHub4u", { HDHub4uScraper.search(query) }) },
@@ -180,12 +178,12 @@ class CatalogRepository(
 
     private suspend fun runScraperSafe(name: String, scraper: suspend () -> List<Media>): List<Media> {
         return withContext(Dispatchers.IO) {
-            try {
-                val results = withTimeoutOrNull(4000) { scraper() } ?: emptyList()
-                Log.d("LEOVONIX_Search", "$name returned ${results.size} results")
+            runCatching {
+                val results = withTimeoutOrNull(6000) { scraper() } ?: emptyList()
+                Log.d("LEOVONIX_Search", "$name -> ${results.size} results")
                 results
-            } catch (e: Exception) {
-                Log.e("LEOVONIX_Search", "Built-in scraper $name failed: ${e.message}", e)
+            }.getOrElse { e ->
+                Log.w("LEOVONIX_Search", "$name failed/timeout: ${e.message}")
                 emptyList()
             }
         }
@@ -233,30 +231,14 @@ class CatalogRepository(
             .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
             .take(10)
 
-        val channel = Channel<Media>()
-        coroutineScope {
-            for (extension in primaryExtensions) {
-                launch {
-                    try {
-                        val results = withTimeoutOrNull(3500) {
-                            searchExtension(extension, normalizedQuery)
-                        } ?: try {
-                            fallbackScraperSearch(extension.id, normalizedQuery)
-                        } catch (e: Exception) {
-                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                            emptyList()
-                        }
-                        results.forEach { channel.send(it) }
-                    } catch (e: Exception) {
-                        Log.e("LEOVONIX_Search", "Primary search failed for ${extension.id}: ${e.message}", e)
-                    }
-                }
-            }
-        }
-
-        val primaryResults = mutableListOf<Media>()
-        for (result in channel) {
-            primaryResults.add(result)
+        val primaryResults = supervisorScope {
+            primaryExtensions.map { ext -> async {
+                runCatching {
+                    withTimeoutOrNull(6000) {
+                        searchExtension(ext, normalizedQuery)
+                    } ?: fallbackScraperSearch(ext.id, normalizedQuery)
+                }.getOrDefault(emptyList())
+            } }.awaitAll().flatten()
         }
 
         // Wait for all parallel searches
@@ -348,35 +330,41 @@ class CatalogRepository(
             }
 
             // Primary extensions search (top 8-10 fast providers)
-            coroutineScope {
+            supervisorScope {
                 val primaryExtensions = store.remoteExtensions
                     .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
                     .take(10)
 
-                for (extension in primaryExtensions) {
-                    val results = withTimeoutOrNull(3500) {
-                        searchExtension(extension, normalizedQuery)
-                    } ?: try {
-                        fallbackScraperSearch(extension.id, normalizedQuery)
-                    } catch (e: Exception) {
-                        Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                        emptyList()
-                    }
+                val deferred = primaryExtensions.map { extension -> async {
+                    val results = runCatching {
+                        withTimeoutOrNull(6000) {
+                            searchExtension(extension, normalizedQuery)
+                        } ?: try {
+                            fallbackScraperSearch(extension.id, normalizedQuery)
+                        } catch (e: Exception) {
+                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
+                            emptyList()
+                        }
+                    }.getOrDefault(emptyList())
                     results.forEach { send(it) }
-                }
+                } }
+                deferred.awaitAll()
             }
 
             // Remaining extensions (non-primary) - optional, slower
-            for (extension in store.remoteExtensions
-                .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.contains(it.id) && it.enabled }) {
-                try {
-                    val results = withTimeoutOrNull(3000) {
-                        searchExtension(extension, normalizedQuery)
-                    } ?: emptyList()
+            supervisorScope {
+                val remainingExtensions = store.remoteExtensions
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.contains(it.id) && it.enabled }
+
+                val deferred = remainingExtensions.map { extension -> async {
+                    val results = runCatching {
+                        withTimeoutOrNull(6000) {
+                            searchExtension(extension, normalizedQuery)
+                        } ?: emptyList()
+                    }.getOrDefault(emptyList())
                     results.forEach { send(it) }
-                } catch (e: Exception) {
-                    Log.w("LEOVONIX_Search", "Remaining search failed for ${extension.id}: ${e.message}")
-                }
+                } }
+                deferred.awaitAll()
             }
         }
         .distinctUntilChanged { a, b -> a.id == b.id }

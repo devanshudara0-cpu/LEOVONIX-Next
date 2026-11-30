@@ -194,7 +194,7 @@ class CatalogRepository(
 
     /** Main synchronous search with 5-second hard timeout - runs on IO dispatcher */
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(5000) {
+        val results = withTimeoutOrNull(5000) {
             runCatching {
                 doSearch(query)
             }.getOrDefault(demoCatalog)
@@ -203,6 +203,10 @@ class CatalogRepository(
             Log.w("LEOVONIX_Search", "Search timed out after 5s, running built-in scrapers as fallback")
             runBuiltInScrapers(normalizeQuery(query.trim()))
         }.getOrDefault(demoCatalog)
+
+        // Ensure results are registered for playback (fallback path doesn't call doSearch)
+        MediaRegistry.register(results)
+        results
     }
 
     private suspend fun doSearch(query: String): List<Media> = coroutineScope {
@@ -329,6 +333,7 @@ class CatalogRepository(
                     }
                 }
                 val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+                MediaRegistry.register(cinemetaResults)
                 cinemetaResults.forEach { send(it) }
             }
 
@@ -349,6 +354,7 @@ class CatalogRepository(
                             emptyList()
                         }
                     }.getOrDefault(emptyList())
+                    MediaRegistry.register(results)
                     results.forEach { send(it) }
                 } }
                 deferred.awaitAll()
@@ -365,6 +371,7 @@ class CatalogRepository(
                             searchExtension(extension, normalizedQuery)
                         } ?: emptyList()
                     }.getOrDefault(emptyList())
+                    MediaRegistry.register(results)
                     results.forEach { send(it) }
                 } }
                 deferred.awaitAll()

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -341,144 +342,12 @@ private fun HomeScreen(
             .take(10)
     }
 
-    val quickSearches = remember {
-        listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune", "Stranger Things")
-    }
-
     ScreenBackground {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item { BrandTopBar(onSettings = onOpenSettings) }
-
-            // Hero Search & Stream Banner
-            item {
-                Surface(
-                    modifier = Modifier
-                        .padding(horizontal = AppPadding, vertical = 10.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenSearch),
-                    color = CardSurface,
-                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.35f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        CardSurfaceElevated,
-                                        CardSurface
-                                    )
-                                )
-                            )
-                            .padding(20.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NeonCyan.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = NeonCyan,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "LEOVONIX SEARCH & STREAM",
-                                    color = NeonCyan,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp
-                                )
-                                Text(
-                                    text = "Search across 70+ servers",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = Midnight.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Search movies, series, anime, 4K…",
-                                        color = TextSecondary,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                                Icon(
-                                    Icons.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = NeonCyan,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-
-                        Text(
-                            text = "POPULAR SEARCHES",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(quickSearches) { term ->
-                                Surface(
-                                    color = Midnight.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.2f)),
-                                    modifier = Modifier.clickable(onClick = onOpenSearch)
-                                ) {
-                                    Text(
-                                        text = term,
-                                        color = NeonCyan,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             // Continue Watching section (playback progress > 1%)
             if (continueItems.isNotEmpty()) {
@@ -547,29 +416,16 @@ private fun SearchScreen(
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
     val filters = remember {
-        listOf("All", "Movies", "Web Series", "VegaMovies", "HindMoviez", "HDHub4u", "YouTube", "4K UHD", "1080p FHD")
+        listOf("All", "Movies", "Web Series", "Anime", "4K Movies", "Bollywood & Hindi", "Global")
     }
     fun matchesFilter(media: Media, filter: String): Boolean {
         if (filter == "All") return true
         if (filter == "Movies") return !media.isSeries && !media.title.contains("Season", true) && !media.title.contains("Series", true)
         if (filter == "Web Series") return media.isSeries || media.title.contains("Season", true) || media.title.contains("Series", true)
-        if (filter == "VegaMovies") return media.source.equals("VegaMovies", ignoreCase = true)
-        if (filter == "HindMoviez") return media.source.equals("HindMoviez", ignoreCase = true)
-        if (filter == "HDHub4u") return media.source.equals("HDhub4u", ignoreCase = true) || media.source.equals("HDHub4u", ignoreCase = true)
-        if (filter == "YouTube") {
-            return media.providerId == "youtube" ||
-                media.id.startsWith("yt:") ||
-                media.source.equals("YouTube", ignoreCase = true)
-        }
-        if (filter == "4K UHD") {
-            return media.title.contains("4k", ignoreCase = true) ||
-                media.title.contains("2160p", ignoreCase = true) ||
-                media.genres.any { it.contains("4k", ignoreCase = true) || it.contains("2160", ignoreCase = true) }
-        }
-        if (filter == "1080p FHD") {
-            return media.title.contains("1080p", ignoreCase = true) ||
-                media.genres.any { it.contains("1080", ignoreCase = true) }
-        }
+        if (filter == "Anime") return media.genres.any { it.contains("Anime", ignoreCase = true) } || media.source.contains("Anime", ignoreCase = true)
+        if (filter == "4K Movies") return media.title.contains("4k", ignoreCase = true) || media.title.contains("2160p", ignoreCase = true) || media.genres.any { it.contains("4k", ignoreCase = true) || it.contains("2160", ignoreCase = true) } || media.source == "TorraStream" || media.source == "YTS"
+        if (filter == "Bollywood & Hindi") return media.genres.any { it.contains("Bollywood", ignoreCase = true) || it.contains("Hindi", ignoreCase = true) } || media.source == "HindMoviez" || media.source == "HDHub4u" || media.source == "VegaMovies"
+        if (filter == "Global") return media.source == "Goojara" || media.source == "Cinemacity" || media.source == "StreamPlay" || media.source == "AllMovieLand" || media.source == "YouTube"
         return media.genres.any { it.equals(filter, ignoreCase = true) }
     }
 
@@ -578,10 +434,6 @@ private fun SearchScreen(
         else remoteResults
             .filter { !it.posterUrl.contains("picsum.photos") }
             .filter { matchesFilter(it, selectedGenre) }
-    }
-
-    val trendingSearches = remember {
-        listOf("Game of Thrones", "Avengers", "Stree 2", "Pushpa 2", "Off Campus", "Stranger Things", "Demon Slayer", "Solo Leveling")
     }
 
     LaunchedEffect(query) {
@@ -661,14 +513,14 @@ private fun SearchScreen(
                         strokeWidth = 2.dp
                     )
                     Text(
-                        text = "Searching across extensions…",
+                        text = "Searching sources…",
                         color = TextSecondary,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
             } else if (remoteError != null && query.length >= 2) {
                 Text(
-                    text = "Extension search failed. Check network.",
+                    text = "Search failed. Check network.",
                     color = NeonMagenta,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
@@ -696,38 +548,10 @@ private fun SearchScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Results appear categorized by extension",
+                        text = "Type to search across all sources",
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    Spacer(Modifier.height(28.dp))
-                    Text(
-                        text = "TRENDING SEARCHES",
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.Start)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(trendingSearches) { term ->
-                            Surface(
-                                color = CardSurface,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable { query = term }
-                            ) {
-                                Text(
-                                    text = term,
-                                    color = NeonCyan,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
                 }
             } else if (results.isEmpty() && !remoteLoading) {
                 EmptyState(
@@ -1055,6 +879,7 @@ private fun SettingsScreen(
     onBack: () -> Unit,
     onManageExtensions: () -> Unit
 ) {
+    val context = LocalContext.current
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
 
@@ -1132,6 +957,17 @@ private fun SettingsScreen(
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("About")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Send,
+                    title = "Telegram Community",
+                    subtitle = "Join @Dara_OG for updates & support",
+                    onClick = {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/LEOVONIX"))
+                        context.startActivity(intent)
+                    }
+                )
             }
             item { AboutCard() }
         }
@@ -1538,7 +1374,7 @@ private fun ExtensionsScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${extensions.size} LEOVONIX Servers • $activeCount Active",
+                                text = "12 LEOVONIX Servers • $activeCount Active",
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold

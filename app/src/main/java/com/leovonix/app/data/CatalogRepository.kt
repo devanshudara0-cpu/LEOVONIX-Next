@@ -145,25 +145,27 @@ class CatalogRepository(private val store: ExtensionStore) {
         val local = demoCatalog.filter { it.matches(trimmed) }
         val queries = expandQuery(trimmed)
 
-        val pluginExtensions = store.remoteExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 }
-        val otherExtensions = store.remoteExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
-
-        val pluginDeferred = pluginExtensions.flatMap { extension ->
-            queries.map { q ->
-                async { runCatching { searchExtension(extension, q) }.getOrDefault(emptyList()) }
+        // Only search working scrapers directly - skip slow plugin system
+        val scraperDeferred = queries.map { q ->
+            async {
+                runCatching { HindMoviezScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { HDHub4uScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { VegaMoviesScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { YouTubeScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { HiAnimeScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { AnimePaheScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { GoojaraScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { CinemacityScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { TorraStreamScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { YTSScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { StreamPlayScraper.search(q) }.getOrDefault(emptyList()) +
+                runCatching { AllMovieLandScraper.search(q) }.getOrDefault(emptyList())
             }
         }
 
-        val otherDeferred = otherExtensions.flatMap { extension ->
-            queries.map { q ->
-                async { runCatching { searchExtension(extension, q) }.getOrDefault(emptyList()) }
-            }
-        }
+        val scraperResults = scraperDeferred.awaitAll().flatten()
 
-        val pluginResults = pluginDeferred.awaitAll().flatten()
-        val otherResults = otherDeferred.awaitAll().flatten()
-
-        val all = (local + pluginResults + otherResults)
+        val all = (local + scraperResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
         val deduplicated = all

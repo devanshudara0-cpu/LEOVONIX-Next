@@ -32,23 +32,45 @@ class CatalogRepository(private val store: ExtensionStore) {
         val manifest = plugin.getManifest()
         val catalog = manifest.catalogs.firstOrNull { it.type == type && it.id == catalogId }
             ?: return emptyList()
-        return withContext(Dispatchers.IO) {
+        val results = withContext(Dispatchers.IO) {
             runCatching {
                 val result = plugin.getCatalog(type, catalogId, null)
                 result.metas.map { meta -> metaToMedia(meta, extension) }
             }.getOrDefault(emptyList())
         }
+        if (results.isEmpty()) {
+            // Fallback to built-in scrapers when plugin returns no results
+            return when (extension.id) {
+                "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList())
+                "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
+                "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList())
+                "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList())
+                else -> emptyList()
+            }
+        }
+        return results
     }
 
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
         val plugin = store.pluginLoader.loadPlugin(extension)
             ?: return emptyList()
-        return withContext(Dispatchers.IO) {
+        val results = withContext(Dispatchers.IO) {
             runCatching {
                 val result = plugin.search(query, null)
                 result.metas.map { meta -> metaToMedia(meta, extension) }
             }.getOrDefault(emptyList())
         }
+        if (results.isEmpty()) {
+            // Fallback to built-in scrapers when plugin returns no results
+            return when (extension.id) {
+                "hindmoviez" -> runCatching { HindMoviezScraper.search(query) }.getOrDefault(emptyList())
+                "hdhub4u" -> runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
+                "vegamovies" -> runCatching { VegaMoviesScraper.search(query) }.getOrDefault(emptyList())
+                "youtube" -> runCatching { YouTubeScraper.search(query) }.getOrDefault(emptyList())
+                else -> emptyList()
+            }
+        }
+        return results
     }
 
     private fun metaToMedia(meta: PluginLoader.PluginMeta, extension: ExtensionInfo): Media {
@@ -117,7 +139,7 @@ class CatalogRepository(private val store: ExtensionStore) {
         val otherResults = otherDeferred.awaitAll().flatten()
 
         val all = (local + pluginResults + otherResults)
-            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+            .filter { !it.posterUrl.contains("picsum.photos") }
 
         val deduplicated = all
             .groupBy { it.title.lowercase().replace(Regex("""\b(19\d\d|20\d\d)\b"""), "").replace(Regex("[^a-z0-9]"), "").trim() }

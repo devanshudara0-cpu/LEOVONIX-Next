@@ -251,7 +251,7 @@ fun PosterCard(
                 .clickable(onClick = onClick)
         ) {
             AsyncImage(
-                model = media.posterUrl,
+                model = media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/400/600" },
                 contentDescription = media.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
@@ -357,7 +357,7 @@ fun ContinueCard(
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = media.backdropUrl,
+            model = media.backdropUrl.ifBlank { media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/600/350" } },
             contentDescription = media.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize()

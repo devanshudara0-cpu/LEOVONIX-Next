@@ -334,6 +334,13 @@ private fun HomeScreen(
             .map { it.first }
     }
 
+    // Recently viewed items (from watch history) - show on home page even without playback progress
+    val recentItems = remember(prefs.watchHistoryRevision) {
+        prefs.watchHistory()
+            .distinctBy { it.id }
+            .take(10)
+    }
+
     val quickSearches = remember {
         listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune", "Stranger Things")
     }
@@ -473,7 +480,7 @@ private fun HomeScreen(
                 }
             }
 
-            // Continue Watching section (ONLY IF USER ACTUALLY STARTED WATCHING SOMETHING)
+            // Continue Watching section (playback progress > 1%)
             if (continueItems.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(16.dp))
@@ -499,72 +506,28 @@ private fun HomeScreen(
                 }
             }
 
-            // Streaming Servers Status Card
-            item {
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    modifier = Modifier
-                        .padding(horizontal = AppPadding)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable(onClick = onOpenExtensions),
-                    color = CardSurface
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+            // Recently Viewed section (watch history)
+            if (recentItems.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader(
+                        title = "Recently Viewed",
+                        actionLabel = "My List",
+                        onAction = onOpenLibrary
+                    )
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = AppPadding, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(NeonCyan.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Widgets,
-                                contentDescription = null,
-                                tint = NeonCyan,
-                                modifier = Modifier.size(24.dp)
+                        items(recentItems, key = { it.id }) { media ->
+                            PosterCard(
+                                media = media,
+                                onClick = { onOpenMedia(media) },
+                                modifier = Modifier.width(160.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "70 Active Servers",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Surface(
-                                    color = NeonCyan.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(
-                                        text = "ONLINE",
-                                        color = NeonCyan,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Black,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Bollywood, Hollywood, Anime & Live TV • Devanshu (@Dara_OG)",
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = TextSecondary
-                        )
                     }
                 }
             }
@@ -613,7 +576,7 @@ private fun SearchScreen(
     val results = remember(remoteResults, selectedGenre, query) {
         if (query.trim().length < 2) emptyList()
         else remoteResults
-            .filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+            .filter { !it.posterUrl.contains("picsum.photos") }
             .filter { matchesFilter(it, selectedGenre) }
     }
 
@@ -635,7 +598,7 @@ private fun SearchScreen(
         val outcome = runCatching { catalog.search(trimmed) }
         remoteLoading = false
         remoteResults = outcome.getOrDefault(emptyList()).filter {
-            it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos")
+            !it.posterUrl.contains("picsum.photos")
         }
     }
 
@@ -1988,7 +1951,7 @@ private fun ExtensionDetailScreen(
         searchLoading = true
         val results = runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
         searchLoading = false
-        searchResults = results.filter { it.posterUrl.isNotBlank() && !it.posterUrl.contains("picsum.photos") }
+        searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
     }
 
     val quickTerms = remember {
@@ -2377,6 +2340,7 @@ private fun DetailScreen(
                                 } else media
                             } else media
                             prefs.cacheMedia(target)
+                            prefs.addToWatchHistory(target)
                             onPlay(target)
                         },
                         icon = Icons.Rounded.PlayArrow,
@@ -2542,6 +2506,7 @@ private fun DetailScreen(
                                 )
                                 MediaRegistry.register(epMedia)
                                 prefs.cacheMedia(epMedia)
+                                prefs.addToWatchHistory(epMedia)
                                 onPlay(epMedia)
                             },
                             onDownloadEpisode = {

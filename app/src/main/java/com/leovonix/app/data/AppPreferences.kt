@@ -35,6 +35,9 @@ class AppPreferences(context: Context) {
     var progressRevision by mutableIntStateOf(0)
         private set
 
+    var watchHistoryRevision by mutableIntStateOf(0)
+        private set
+
     fun updateAudioLanguage(language: String) {
         audioLanguage = language
         prefs.edit().putString(KEY_AUDIO, language).apply()
@@ -111,6 +114,28 @@ class AppPreferences(context: Context) {
         return (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     }
 
+    fun addToWatchHistory(media: Media) {
+        val current = watchHistory().filterNot { it.id == media.id }
+        val updated = listOf(media) + current.take(49)
+        val array = JSONArray()
+        updated.forEach { array.put(mediaToJson(it)) }
+        prefs.edit().putString(KEY_WATCH_HISTORY, array.toString()).apply()
+        watchHistoryRevision++
+    }
+
+    fun watchHistory(): List<Media> {
+        val raw = prefs.getString(KEY_WATCH_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    add(jsonToMedia(item))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun mediaToJson(media: Media): JSONObject = JSONObject().apply {
         put("id", media.id)
         put("title", media.title)
@@ -162,5 +187,6 @@ class AppPreferences(context: Context) {
         const val KEY_DATA_SAVER = "data_saver"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
+        const val KEY_WATCH_HISTORY = "watch_history"
     }
 }

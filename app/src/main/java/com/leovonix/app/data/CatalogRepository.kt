@@ -1,5 +1,6 @@
 package com.leovonix.app.data
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -110,6 +111,9 @@ class CatalogRepository(
         "yts" -> runCatching { YTSScraper.search("2024") }.getOrDefault(emptyList())
         "streamplay" -> runCatching { StreamPlayScraper.search("2024") }.getOrDefault(emptyList())
         "allmovieland" -> runCatching { AllMovieLandScraper.search("2024") }.getOrDefault(emptyList())
+        "bollyflix" -> runCatching { BollyflixScraper.search("2024") }.getOrDefault(emptyList())
+        "moviesdrive" -> runCatching { MoviesDriveScraper.search("2024") }.getOrDefault(emptyList())
+        "moviesmod" -> runCatching { MoviesmodScraper.search("2024") }.getOrDefault(emptyList())
         else -> emptyList()
     }
 
@@ -126,6 +130,9 @@ class CatalogRepository(
         "yts" -> runCatching { YTSScraper.search(query) }.getOrDefault(emptyList())
         "streamplay" -> runCatching { StreamPlayScraper.search(query) }.getOrDefault(emptyList())
         "allmovieland" -> runCatching { AllMovieLandScraper.search(query) }.getOrDefault(emptyList())
+        "bollyflix" -> runCatching { BollyflixScraper.search(query) }.getOrDefault(emptyList())
+        "moviesdrive" -> runCatching { MoviesDriveScraper.search(query) }.getOrDefault(emptyList())
+        "moviesmod" -> runCatching { MoviesmodScraper.search(query) }.getOrDefault(emptyList())
         else -> emptyList()
     }
 
@@ -133,16 +140,24 @@ class CatalogRepository(
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
         val local = demoCatalog.filter { it.matches(trimmed) }
-        val queries = expandQuery(trimmed)
+        val normalizedQuery = normalizeQuery(trimmed)
+        val queries = expandQuery(normalizedQuery)
 
+        // Cinemeta search (primary)
         val cinemetaDeferred = queries.map { q ->
             async {
-                cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
+                try {
+                    cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
+                } catch (e: Exception) {
+                    Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
+                    emptyList<Media>()
+                }
             }
         }
 
         val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
 
+        // Extension search with timeout
         val extensionDeferred = queries.map { q ->
             async {
                 searchExtensionsWithTimeout(q)
@@ -151,10 +166,15 @@ class CatalogRepository(
 
         val extensionResults = extensionDeferred.awaitAll().flatten()
 
+        // Combine and deduplicate
         val all = (local + cinemetaResults + extensionResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
-        val deduplicated = all
+        // Fuzzy matching: if exact results are few, broaden search
+        val exactMatches = all.filter { fuzzyScore(it.title, trimmed) >= 90 }
+        val workingSet = if (exactMatches.size < 3) all else exactMatches
+
+        val deduplicated = workingSet
             .groupBy { it.title.lowercase().replace(Regex("""\b(19\d\d|20\d\d)\b"""), "").replace(Regex("[^a-z0-9]"), "").trim() }
             .mapValues { (_, group) ->
                 group.maxByOrNull {
@@ -166,20 +186,37 @@ class CatalogRepository(
             .values
             .toList()
 
+        // Enhanced scoring with fuzzy matching
         val sorted = deduplicated.sortedByDescending { media ->
             var score = 0
             val lowerTitle = media.title.lowercase()
             val lowerQ = trimmed.lowercase()
-            if (lowerTitle == lowerQ) score += 100
-            else if (lowerTitle.startsWith(lowerQ)) score += 50
-            else if (lowerTitle.contains(lowerQ)) score += 30
+            
+            // Exact match bonuses
+            if (lowerTitle == lowerQ) score += 1000
+            else if (lowerTitle.startsWith(lowerQ)) score += 500
+            else if (lowerTitle.contains(lowerQ)) score += 300
+            
+            // Fuzzy match score (Levenshtein-based)
+            val fuzzy = fuzzyScore(lowerTitle, lowerQ)
+            if (fuzzy >= 95) score += 200
+            else if (fuzzy >= 85) score += 150
+            else if (fuzzy >= 75) score += 100
+            else if (fuzzy >= 65) score += 50
+            
+            // Query expansion bonuses
             queries.forEach { q ->
-                if (lowerTitle.contains(q.lowercase())) score += 20
+                if (lowerTitle.contains(q.lowercase())) score += 50
             }
-            score += (media.rating * 2).toInt()
+            
+            // Quality bonuses
+            score += (media.rating * 10).toInt()
+            score += media.year
+            
             score
         }
 
+        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Extensions: ${extensionResults.size})")
         MediaRegistry.register(sorted)
         sorted
     }
@@ -191,14 +228,19 @@ class CatalogRepository(
         coroutineScope {
             for (extension in extensions) {
                 launch {
-                    val results = withTimeoutOrNull(4000) {
-                        searchExtension(extension, query)
-                    } ?: try {
-                        fallbackScraperSearch(extension.id, query)
+                    try {
+                        val results = withTimeoutOrNull(5000) {
+                            searchExtension(extension, query)
+                        } ?: try {
+                            fallbackScraperSearch(extension.id, query)
+                        } catch (e: Exception) {
+                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
+                            emptyList()
+                        }
+                        results.forEach { channel.send(it) }
                     } catch (e: Exception) {
-                        emptyList()
+                        Log.e("LEOVONIX_Search", "Search failed for ${extension.id}: ${e.message}", e)
                     }
-                    results.forEach { channel.send(it) }
                 }
             }
         }
@@ -438,6 +480,44 @@ class CatalogRepository(
             list += q.replace("ironman", "iron man", ignoreCase = true)
         }
         return list.distinct()
+    }
+
+    private fun normalizeQuery(query: String): String {
+        return query
+            .trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    // Levenshtein distance with fuzzy scoring
+    private fun fuzzyScore(a: String, b: String): Int {
+        if (a == b) return 100
+        if (a.isEmpty() || b.isEmpty()) return 0
+        
+        val lenA = a.length
+        val lenB = b.length
+        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
+        
+        for (i in 0..lenA) dp[i][0] = i
+        for (j in 0..lenB) dp[0][j] = j
+        
+        for (i in 1..lenA) {
+            for (j in 1..lenB) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[i][j] = minOf(
+                    dp[i - 1][j] + 1,      // deletion
+                    dp[i][j - 1] + 1,      // insertion
+                    dp[i - 1][j - 1] + cost // substitution
+                )
+            }
+        }
+        
+        val distance = dp[lenA][lenB]
+        val maxLen = maxOf(lenA, lenB)
+        val similarity = (1 - distance.toDouble() / maxLen) * 100
+        return similarity.toInt()
     }
 
     private fun Media.matches(query: String): Boolean =

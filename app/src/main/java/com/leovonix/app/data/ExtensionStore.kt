@@ -1,16 +1,20 @@
 package com.leovonix.app.data
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLEncoder
 
-class ExtensionStore(context: Context) {
+class ExtensionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("leovonix_extensions", Context.MODE_PRIVATE)
 
     var customExtensions by mutableStateOf(loadCustom())
@@ -21,10 +25,15 @@ class ExtensionStore(context: Context) {
     val pluginLoader = PluginLoader(context)
     val leoVonixBridge = LeoVonixPluginBridge(context)
 
+    // Cache for remote plugins with timestamp
+    private var remotePluginsCache: List<ExtensionInfo>? = null
+    private var remotePluginsCacheTime = 0L
+    private val REMOTE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours
+
     val extensions: List<ExtensionInfo>
-        get() = builtInExtensions.map { 
+        get() = (builtInExtensions + fetchRemoteExtensions() + customExtensions).map { 
             if (it.id in disabledIds) it.copy(enabled = false) else it 
-        } + customExtensions
+        }
 
     val remoteExtensions: List<ExtensionInfo>
         get() = extensions.filter { it.enabled }
@@ -101,6 +110,118 @@ class ExtensionStore(context: Context) {
         if (id in next) next.remove(id) else next.add(id)
         saveDisabled(next)
         disabledIds = next
+    }
+
+    /** Fetch and sync remote plugins from GitHub plugins.json with cache-busting */
+    suspend fun refreshRemoteExtensions(forceRefresh: Boolean = false): List<ExtensionInfo> {
+        return withContext(Dispatchers.IO) {
+            if (!forceRefresh && remotePluginsCache != null && 
+                System.currentTimeMillis() - remotePluginsCacheTime < REMOTE_CACHE_TTL_MS) {
+                return@withContext remotePluginsCache!!
+            }
+            
+            val url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/plugins.json?v=${System.currentTimeMillis()}"
+            try {
+                val json = Network.getText(url)
+                val array = JSONArray(json)
+                val remoteList = buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val status = item.optInt("status", 0)
+                        if (status != 1) continue // Skip disabled extensions
+                        
+                        val id = item.optString("internalName", "").lowercase().replace(" ", "")
+                        if (id.isBlank()) continue
+                        
+                        val name = item.optString("name", "Extension")
+                        val description = item.optString("description", "")
+                        val source = item.optString("name", "Extension")
+                        val icon = item.optString("iconUrl", "").takeIf { it.isNotBlank() } ?: "movie"
+                        val accent = 0xFF38BDF8.toLong()
+                        val version = item.optString("version", "200")
+                        val author = item.optJSONArray("authors")?.let { arr ->
+                            (0 until arr.length()).map { arr.optString(it) }.joinToString(", ")
+                        } ?: "LEOVONIX"
+                        val category = item.optJSONArray("tvTypes")?.let { arr ->
+                            (0 until arr.length()).map { arr.optString(it) }.joinToString(", ")
+                        } ?: "Global"
+                        val url = item.optString("url", "").ifBlank { null }
+                        
+                        // Add to custom if it's a new remote extension
+                        if (!customExtensions.any { it.id == id } && !builtInExtensions.any { it.id == id }) {
+                            val newExt = ExtensionInfo(
+                                id = id,
+                                name = name,
+                                description = description,
+                                source = source,
+                                icon = icon,
+                                accent = accent,
+                                version = version,
+                                author = author,
+                                kind = ExtensionKind.PLUGIN_CS3,
+                                category = category,
+                                url = url,
+                                enabled = true,
+                                removable = false
+                            )
+                            saveCustom(customExtensions + newExt)
+                            add(newExt)
+                        } else if (customExtensions.any { it.id == id }) {
+                            // Update existing custom extension
+                            val idx = customExtensions.indexOfFirst { it.id == id }
+                            if (idx >= 0) {
+                                val updated = customExtensions.toMutableList()
+                                updated[idx] = updated[idx].copy(
+                                    name = name,
+                                    description = description,
+                                    source = source,
+                                    icon = icon,
+                                    url = url,
+                                    version = version,
+                                    category = category
+                                )
+                                saveCustom(updated)
+                            }
+                        }
+                        add(ExtensionInfo(
+                            id = id,
+                            name = name,
+                            description = description,
+                            source = source,
+                            icon = icon,
+                            accent = accent,
+                            version = version,
+                            author = author,
+                            kind = ExtensionKind.PLUGIN_CS3,
+                            category = category,
+                            url = url,
+                            enabled = true,
+                            removable = false
+                        ))
+                    }
+                }
+                
+                remotePluginsCache = remoteList
+                remotePluginsCacheTime = System.currentTimeMillis()
+                Log.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
+                remoteList
+            } catch (e: Exception) {
+                Log.e("LEOVONIX_ExtStore", "Failed to fetch remote plugins: ${e.message}", e)
+                if (remotePluginsCache != null) remotePluginsCache!! else emptyList()
+            }
+        }
+    }
+
+    private fun fetchRemoteExtensions(): List<ExtensionInfo> {
+        // Trigger async refresh but return cached data immediately
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                refreshRemoteExtensions(false)
+            } catch (e: Exception) {
+                Log.w("LEOVONIX_ExtStore", "Background refresh failed: ${e.message}")
+            }
+        }
+        return remotePluginsCache ?: emptyList()
     }
 
     private fun loadDisabled(): Set<String> {

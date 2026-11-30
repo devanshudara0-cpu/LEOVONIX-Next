@@ -1032,3 +1032,195 @@ object AllMovieLandScraper {
     }
 }
 
+object BollyflixScraper {
+    var domain = "https://new1.bollyflix.tours"
+    // Fallback: https://bollyflix.to, https://bollyflix.org
+
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
+
+    suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val html = Network.getText(url, mapOf("Referer" to domain))
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val list = mutableListOf<Media>()
+            val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
+
+            for (item in items) {
+                val content = item.value
+                val link = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
+                val titleMatch = Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: Regex("""alt="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: continue
+
+                val cleanTitle = titleMatch.lowercase()
+                val qLower = query.lowercase().trim()
+                val matches = if (cleanTitle.contains(qLower)) {
+                    true
+                } else if (tokens.size >= 2) {
+                    tokens.all { token -> cleanTitle.contains(token) }
+                } else if (tokens.isNotEmpty()) {
+                    tokens.any { token -> cleanTitle.contains(token) }
+                } else {
+                    true
+                }
+                if (!matches) continue
+
+                val imgRaw = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                val img = absUrl(domain, imgRaw)
+                val fullLink = if (link.startsWith("http")) link else absUrl(domain, link)
+                val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
+                list += Media(
+                    id = "bollyflix:${fullLink.hashCode()}",
+                    title = cleanText(titleMatch, 140),
+                    year = parseYear(titleMatch),
+                    rating = 8.0,
+                    durationMinutes = 0,
+                    genres = if (isSeries) listOf("Web Series", "Bollywood") else listOf("Movies", "Bollywood"),
+                    synopsis = "Watch on Bollyflix.",
+                    posterUrl = img,
+                    backdropUrl = img,
+                    videoUrl = "",
+                    source = "Bollyflix",
+                    providerId = "bollyflix",
+                    providerItemId = fullLink,
+                    isSeries = isSeries
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+}
+
+object MoviesDriveScraper {
+    var domain = "https://new5.moviesdrive.cyou"
+    // Fallback: https://moviesdrives.bid, https://moviedrive.org, https://moviesdrives.cfd
+
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
+
+    suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val html = Network.getText(url, mapOf("Referer" to domain))
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val list = mutableListOf<Media>()
+            val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
+
+            for (item in items) {
+                val content = item.value
+                val link = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
+                val titleMatch = Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: Regex("""alt="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: continue
+
+                val cleanTitle = titleMatch.lowercase()
+                val qLower = query.lowercase().trim()
+                val matches = if (cleanTitle.contains(qLower)) {
+                    true
+                } else if (tokens.size >= 2) {
+                    tokens.all { token -> cleanTitle.contains(token) }
+                } else if (tokens.isNotEmpty()) {
+                    tokens.any { token -> cleanTitle.contains(token) }
+                } else {
+                    true
+                }
+                if (!matches) continue
+
+                val imgRaw = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                val img = absUrl(domain, imgRaw)
+                val fullLink = if (link.startsWith("http")) link else absUrl(domain, link)
+                val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
+                list += Media(
+                    id = "moviesdrive:${fullLink.hashCode()}",
+                    title = cleanText(titleMatch, 140),
+                    year = parseYear(titleMatch),
+                    rating = 8.2,
+                    durationMinutes = 0,
+                    genres = if (isSeries) listOf("Web Series") else listOf("Movies"),
+                    synopsis = "High quality streaming from MoviesDrive.",
+                    posterUrl = img,
+                    backdropUrl = img,
+                    videoUrl = "",
+                    source = "MoviesDrive",
+                    providerId = "moviesdrive",
+                    providerItemId = fullLink,
+                    isSeries = isSeries
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+}
+
+object MoviesmodScraper {
+    var domain = "https://moviesmod.free"
+    // Fallback: https://moviesmod.org
+
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
+
+    suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val html = Network.getText(url, mapOf("Referer" to domain))
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val list = mutableListOf<Media>()
+            val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
+
+            for (item in items) {
+                val content = item.value
+                val link = Regex("""<a\s+href="([^"]+)"""").find(content)?.groupValues?.get(1) ?: continue
+                val titleMatch = Regex("""title="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: Regex("""alt="([^"]+)"""").find(content)?.groupValues?.get(1)
+                    ?: continue
+
+                val cleanTitle = titleMatch.lowercase()
+                val qLower = query.lowercase().trim()
+                val matches = if (cleanTitle.contains(qLower)) {
+                    true
+                } else if (tokens.size >= 2) {
+                    tokens.all { token -> cleanTitle.contains(token) }
+                } else if (tokens.isNotEmpty()) {
+                    tokens.any { token -> cleanTitle.contains(token) }
+                } else {
+                    true
+                }
+                if (!matches) continue
+
+                val imgRaw = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                val img = absUrl(domain, imgRaw)
+                val fullLink = if (link.startsWith("http")) link else absUrl(domain, link)
+                val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
+                list += Media(
+                    id = "moviesmod:${fullLink.hashCode()}",
+                    title = cleanText(titleMatch, 140),
+                    year = parseYear(titleMatch),
+                    rating = 8.1,
+                    durationMinutes = 0,
+                    genres = if (isSeries) listOf("Web Series") else listOf("Movies"),
+                    synopsis = "Watch on Moviesmod.",
+                    posterUrl = img,
+                    backdropUrl = img,
+                    videoUrl = "",
+                    source = "Moviesmod",
+                    providerId = "moviesmod",
+                    providerItemId = fullLink,
+                    isSeries = isSeries
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+}
+

@@ -7,6 +7,7 @@ import java.net.URI
 
 object HindMoviezScraper {
     var domain = "https://v5.hindmovie.im"
+    // Fallback domains: https://hindmoviez.org, https://hindmoviez.pro, https://v4.hindmovie.im
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -303,6 +304,7 @@ object HindMoviezScraper {
 
 object HDHub4uScraper {
     var domain = "https://hdhub4u.hot"
+    // Fallback: https://hdhub4u.ink, https://hdhub4u.tv, https://hdhub4u.ltd, https://hdhub4u.mx
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -465,6 +467,7 @@ object YouTubeScraper {
 
 object VegaMoviesScraper {
     var domain = "https://vegamovies.fail"
+    // Fallback: https://vegamovies.li, https://vegamovies.nl, https://vegamovies.skin
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -547,6 +550,7 @@ object VidSrcScraper {
 
 object HiAnimeScraper {
     var domain = "https://hianime.to"
+    // Fallback: https://hianime.tv, https://hianime.city, https://aniwatchtv.to
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -609,6 +613,7 @@ object HiAnimeScraper {
 
 object AnimePaheScraper {
     var domain = "https://animepahe.ru"
+    // Fallback: https://animepahe.com, https://animepahe.me
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -657,6 +662,7 @@ object AnimePaheScraper {
 
 object GoojaraScraper {
     var domain = "https://www.goojara.to"
+    // Fallback: https://goojara.ch, https://goojara.to, https://goojara.cc
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -720,6 +726,7 @@ object GoojaraScraper {
 
 object CinemacityScraper {
     var domain = "https://cinemacity.to"
+    // Fallback: https://cinemacity.cc, https://cinemacity.tv
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -783,6 +790,7 @@ object CinemacityScraper {
 
 object TorraStreamScraper {
     var domain = "https://torrastream.com"
+    // Fallback: https://torrastream.to, https://torrastream.tv
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -845,6 +853,7 @@ object TorraStreamScraper {
 
 object YTSScraper {
     var domain = "https://yts.mx"
+    // Fallback: https://yts.am, https://yts.lt, https://yts.ag
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -897,6 +906,7 @@ object YTSScraper {
 
 object StreamPlayScraper {
     var domain = "https://streamplay.to"
+    // Fallback: https://streamplay.cc, https://streamplay.tv
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url
@@ -960,6 +970,7 @@ object StreamPlayScraper {
 
 object AllMovieLandScraper {
     var domain = "https://allmovieland.com"
+    // Fallback: https://allmovieland.to, https://allmovieland.cc
 
     private fun absUrl(base: String, url: String): String {
         if (url.isBlank()) return url

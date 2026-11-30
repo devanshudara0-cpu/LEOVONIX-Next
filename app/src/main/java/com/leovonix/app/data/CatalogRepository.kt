@@ -142,24 +142,13 @@ class CatalogRepository(private val store: ExtensionStore) {
     suspend fun search(query: String): List<Media> = coroutineScope {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
-        val local = demoCatalog.filter { it.matches(trimmed) }
+val local = demoCatalog.filter { it.matches(trimmed) }
         val queries = expandQuery(trimmed)
 
         // Only search working scrapers directly - skip slow plugin system
         val scraperDeferred = queries.map { q ->
             async {
-                runCatching { HindMoviezScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { HDHub4uScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { VegaMoviesScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { YouTubeScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { HiAnimeScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { AnimePaheScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { GoojaraScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { CinemacityScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { TorraStreamScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { YTSScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { StreamPlayScraper.search(q) }.getOrDefault(emptyList()) +
-                runCatching { AllMovieLandScraper.search(q) }.getOrDefault(emptyList())
+                searchAllScrapers(q)
             }
         }
 
@@ -196,6 +185,38 @@ class CatalogRepository(private val store: ExtensionStore) {
 
         MediaRegistry.register(sorted)
         sorted
+    }
+
+    private suspend fun searchAllScrapers(query: String): List<Media> {
+        val results = mutableListOf<Media>()
+        
+        val scraperCalls = listOf<Pair<String, suspend () -> List<Media>>>(
+            "HindMoviez" to { HindMoviezScraper.search(query) },
+            "HDHub4u" to { HDHub4uScraper.search(query) },
+            "VegaMovies" to { VegaMoviesScraper.search(query) },
+            "YouTube" to { YouTubeScraper.search(query) },
+            "HiAnime" to { HiAnimeScraper.search(query) },
+            "AnimePahe" to { AnimePaheScraper.search(query) },
+            "Goojara" to { GoojaraScraper.search(query) },
+            "Cinemacity" to { CinemacityScraper.search(query) },
+            "TorraStream" to { TorraStreamScraper.search(query) },
+            "YTS" to { YTSScraper.search(query) },
+            "StreamPlay" to { StreamPlayScraper.search(query) },
+            "AllMovieLand" to { AllMovieLandScraper.search(query) }
+        )
+
+        for ((name, scraper) in scraperCalls) {
+            try {
+                val startTime = System.currentTimeMillis()
+                val scrapedResults = scraper()
+                val elapsed = System.currentTimeMillis() - startTime
+                android.util.Log.d("LEOVONIX_Search", "$name: ${scrapedResults.size} results in ${elapsed}ms")
+                results.addAll(scrapedResults)
+            } catch (e: Exception) {
+                android.util.Log.e("LEOVONIX_Search", "$name failed: ${e.message}", e)
+            }
+        }
+        return results
     }
 
     suspend fun loadEpisodes(media: Media): List<Season> {

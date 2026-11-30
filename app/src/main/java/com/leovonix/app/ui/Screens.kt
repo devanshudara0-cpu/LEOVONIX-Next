@@ -125,6 +125,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 object Routes {
     const val Home = "home"
@@ -228,6 +229,7 @@ fun LeoVoniXApp() {
             composable(Routes.Settings) {
                 SettingsScreen(
                     prefs = prefs,
+                    store = extensionStore,
                     onBack = { navController.popBackStack() },
                     onManageExtensions = { navController.navigate(Routes.Extensions) }
                 )
@@ -548,7 +550,7 @@ private fun SearchScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Type to search across all sources",
+                        text = "Type at least 2 characters to search",
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -557,7 +559,7 @@ private fun SearchScreen(
                 EmptyState(
                     icon = Icons.Rounded.Search,
                     title = "No results found",
-                    message = "Try searching with a shorter title like \"GoT\" or \"Avengers\"."
+                    message = "Try a different spelling or shorter query (e.g., \"GoT\" for Game of Thrones)."
                 )
             } else {
                 LazyVerticalGrid(
@@ -876,6 +878,7 @@ private fun DownloadsScreen(
 @Composable
 private fun SettingsScreen(
     prefs: AppPreferences,
+    store: ExtensionStore,
     onBack: () -> Unit,
     onManageExtensions: () -> Unit
 ) {
@@ -940,7 +943,7 @@ private fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Rounded.Widgets,
                     title = "Manage extensions",
-                    subtitle = "${builtInExtensions.size} LEOVONIX Servers • Bollywood, 4K Hollywood, Anime, Live TV",
+                    subtitle = "${store.extensions.size} LEOVONIX Servers • ${store.remoteExtensions.size} Active",
                     onClick = onManageExtensions
                 )
             }
@@ -1374,7 +1377,7 @@ private fun ExtensionsScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "12 LEOVONIX Servers • $activeCount Active",
+                                text = "${extensions.size} LEOVONIX Servers • $activeCount Active",
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
@@ -1720,14 +1723,20 @@ private fun ExtensionCard(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SourcePill(source = countLabel, accent = accent)
+                SourcePill(
+                    source = countLabel,
+                    accent = accent,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                )
                 SourcePill(
                     source = if (extension.enabled) "ONLINE • ACTIVE" else "DISABLED",
-                    accent = if (extension.enabled) SuccessGreen else TextSecondary
+                    accent = if (extension.enabled) SuccessGreen else TextSecondary,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
                 )
-                Spacer(Modifier.weight(1f))
                 if (onToggle != null) {
                     Switch(
                         checked = extension.enabled,
@@ -1785,7 +1794,9 @@ private fun ExtensionDetailScreen(
         }
         delay(350)
         searchLoading = true
-        val results = runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+        val results = withTimeoutOrNull(5000) {
+            runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+        } ?: emptyList()
         searchLoading = false
         searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
     }

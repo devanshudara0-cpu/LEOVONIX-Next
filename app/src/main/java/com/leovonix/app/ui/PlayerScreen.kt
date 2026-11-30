@@ -129,17 +129,77 @@ fun PlayerScreen(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
-    val httpDataSourceFactory = remember {
+
+    // Dynamic headers based on media's provider
+    fun getProviderHeaders(providerId: String, url: String): Map<String, String> {
+        val defaultHeaders = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+            "Accept" to "*/*",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Accept-Encoding" to "gzip, deflate, br"
+        )
+        
+        val referer = when {
+            providerId.contains("hindmoviez") || url.contains("hindmovie") -> "https://v5.hindmovie.im/"
+            providerId.contains("hdhub4u") || url.contains("hdhub4u") -> "https://hdhub4u.hot/"
+            providerId.contains("vegamovies") || url.contains("vegamovies") -> "https://vegamovies.fail/"
+            providerId.contains("bollyflix") || url.contains("bollyflix") -> "https://new1.bollyflix.tours/"
+            providerId.contains("moviesdrive") || url.contains("moviesdrive") -> "https://new5.moviesdrive.cyou/"
+            providerId.contains("moviesmod") || url.contains("moviesmod") -> "https://moviesmod.free/"
+            providerId.contains("cinecity") || url.contains("cinemacity") -> "https://cinemacity.to/"
+            providerId.contains("goojara") || url.contains("goojara") -> "https://www.goojara.to/"
+            providerId.contains("animepahe") || url.contains("animepahe") -> "https://animepahe.ru/"
+            providerId.contains("hianime") || url.contains("hianime") -> "https://hianime.to/"
+            providerId.contains("youtube") -> "https://www.youtube.com/"
+            providerId.contains("netflixmirror") || url.contains("netflixmirror") -> "https://netflixmirror.org/"
+            providerId.contains("torra") || url.contains("torrastream") -> "https://torrastream.com/"
+            providerId.contains("yts") || url.contains("yts.mx") -> "https://yts.mx/"
+            providerId.contains("streamplay") || url.contains("streamplay") -> "https://streamplay.to/"
+            providerId.contains("allmovie") || url.contains("allmovieland") -> "https://allmovieland.com/"
+            providerId.contains("cine") -> "https://v3-cinemeta.strem.io/"
+            else -> ""
+        }
+        
+        val origin = when {
+            providerId.contains("hindmoviez") || url.contains("hindmovie") -> "https://v5.hindmovie.im"
+            providerId.contains("hdhub4u") || url.contains("hdhub4u") -> "https://hdhub4u.hot"
+            providerId.contains("vegamovies") || url.contains("vegamovies") -> "https://vegamovies.fail"
+            providerId.contains("bollyflix") || url.contains("bollyflix") -> "https://new1.bollyflix.tours"
+            providerId.contains("moviesdrive") || url.contains("moviesdrive") -> "https://new5.moviesdrive.cyou"
+            providerId.contains("moviesmod") || url.contains("moviesmod") -> "https://moviesmod.free"
+            providerId.contains("cinecity") || url.contains("cinemacity") -> "https://cinemacity.to"
+            providerId.contains("goojara") || url.contains("goojara") -> "https://www.goojara.to"
+            providerId.contains("animepahe") || url.contains("animepahe") -> "https://animepahe.ru"
+            providerId.contains("hianime") || url.contains("hianime") -> "https://hianime.to"
+            providerId.contains("youtube") -> "https://www.youtube.com"
+            providerId.contains("netflixmirror") || url.contains("netflixmirror") -> "https://netflixmirror.org"
+            providerId.contains("torra") || url.contains("torrastream") -> "https://torrastream.com"
+            providerId.contains("yts") || url.contains("yts.mx") -> "https://yts.mx"
+            providerId.contains("streamplay") || url.contains("streamplay") -> "https://streamplay.to"
+            providerId.contains("allmovie") || url.contains("allmovieland") -> "https://allmovieland.com"
+            providerId.contains("cine") -> "https://v3-cinemeta.strem.io"
+            else -> ""
+        }
+        
+        val headers = defaultHeaders.toMutableMap()
+        if (referer.isNotBlank()) headers["Referer"] = referer
+        if (origin.isNotBlank()) headers["Origin"] = origin
+        return headers
+    }
+
+    // Dynamic headers based on media's provider
+    val customHeaders = remember(media.providerId, media.providerItemId) {
+        getProviderHeaders(media.providerId ?: media.source, media.providerItemId ?: media.videoUrl)
+    }
+
+    val httpDataSourceFactory = remember(customHeaders) {
         androidx.media3.datasource.DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
             .setConnectTimeoutMs(45_000)
             .setReadTimeoutMs(45_000)
             .setAllowCrossProtocolRedirects(true)
             .setKeepPostFor302Redirects(true)
-            .setDefaultRequestProperties(mapOf(
-                "Referer" to "https://v5.hindmovie.im/",
-                "Accept" to "*/*"
-            ))
+            .setDefaultRequestProperties(customHeaders)
     }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
@@ -723,7 +783,7 @@ fun PlayerScreen(
                             color = Color.White,
                             fontSize = 12.sp
                         )
-                        Slider(
+Slider(
                             value = if (duration > 0L) {
                                 (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                             } else {

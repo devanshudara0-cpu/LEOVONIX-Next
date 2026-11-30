@@ -6,6 +6,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,6 +21,20 @@ class CatalogRepository(
 
     private val cinemetaProvider = CinemetaSearchProvider()
     private val leoVonixBridge = LeoVonixPluginBridge(store.pluginLoader.context)
+
+    // Top 8-10 fast, reliable primary servers for global search
+    private val primarySearchExtensions = setOf(
+        "cinestream",
+        "moviesdrive",
+        "vegamovies",
+        "vegamovies_new",
+        "hdhub4u",
+        "bollyflix",
+        "netflixmirror",
+        "hianime",
+        "youtube",
+        "hindmoviez"
+    )
 
     suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.kind) {
         ExtensionKind.PLUGIN_CS3 -> loadPluginCatalog(extension, "movie", extension.id)
@@ -136,12 +155,84 @@ class CatalogRepository(
         else -> emptyList()
     }
 
+    /** Returns a streaming Flow that emits results progressively as they arrive from fast providers */
+    fun searchStream(query: String): kotlinx.coroutines.flow.SharedFlow<Media> {
+        return kotlinx.coroutines.flow.channelFlow {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) {
+                demoCatalog.forEach { send(it) }
+                return@channelFlow
+            }
+            if (trimmed.length < 2) return@channelFlow
+
+            val normalizedQuery = normalizeQuery(trimmed)
+            val queries = expandQuery(normalizedQuery)
+
+            // Cinemeta search (primary, fast)
+            coroutineScope {
+                val cinemetaDeferred = queries.map { q ->
+                    async {
+                        try {
+                            cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
+                        } catch (e: Exception) {
+                            Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
+                            emptyList<Media>()
+                        }
+                    }
+                }
+                val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+                cinemetaResults.forEach { send(it) }
+            }
+
+            // Primary extensions search (top 8-10 fast providers)
+            coroutineScope {
+                val primaryExtensions = store.remoteExtensions
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
+                    .take(10)
+
+                for (extension in primaryExtensions) {
+                    val results = withTimeoutOrNull(4500) {
+                        searchExtension(extension, normalizedQuery)
+                    } ?: try {
+                        fallbackScraperSearch(extension.id, normalizedQuery)
+                    } catch (e: Exception) {
+                        Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
+                        emptyList()
+                    }
+                    results.forEach { send(it) }
+                }
+            }
+
+            // Remaining extensions (non-primary) - optional, slower
+            for (extension in store.remoteExtensions
+                .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.contains(it.id) && it.enabled }) {
+                try {
+                    val results = withTimeoutOrNull(3000) {
+                        searchExtension(extension, normalizedQuery)
+                    } ?: emptyList()
+                    results.forEach { send(it) }
+                } catch (e: Exception) {
+                    Log.w("LEOVONIX_Search", "Remaining search failed for ${extension.id}: ${e.message}")
+                }
+            }
+        }
+        .distinctUntilChanged { a, b -> a.id == b.id }
+        .shareIn(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO),
+            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(),
+            replay = 1
+        ) as kotlinx.coroutines.flow.SharedFlow<Media>
+    }
+
+    /** Legacy synchronous search for backward compatibility */
     suspend fun search(query: String): List<Media> = coroutineScope {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
+        if (trimmed.length < 2) return@coroutineScope demoCatalog.filter { it.matches(trimmed) }
+        
         val local = demoCatalog.filter { it.matches(trimmed) }
         val normalizedQuery = normalizeQuery(trimmed)
-        val queries = expandQuery(normalizedQuery)
+        val queries = expandQuery(trimmed)
 
         // Cinemeta search (primary)
         val cinemetaDeferred = queries.map { q ->
@@ -157,17 +248,39 @@ class CatalogRepository(
 
         val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
 
-        // Extension search with timeout
-        val extensionDeferred = queries.map { q ->
-            async {
-                searchExtensionsWithTimeout(q)
+        // Primary extensions search with timeout
+        val primaryExtensions = store.remoteExtensions
+            .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
+            .take(10)
+
+        val channel = Channel<Media>()
+        coroutineScope {
+            for (extension in primaryExtensions) {
+                launch {
+                    try {
+                        val results = withTimeoutOrNull(4500) {
+                            searchExtension(extension, normalizedQuery)
+                        } ?: try {
+                            fallbackScraperSearch(extension.id, normalizedQuery)
+                        } catch (e: Exception) {
+                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
+                            emptyList()
+                        }
+                        results.forEach { channel.send(it) }
+                    } catch (e: Exception) {
+                        Log.e("LEOVONIX_Search", "Primary search failed for ${extension.id}: ${e.message}", e)
+                    }
+                }
             }
         }
-
-        val extensionResults = extensionDeferred.awaitAll().flatten()
+        
+        val primaryResults = mutableListOf<Media>()
+        for (result in channel) {
+            primaryResults.add(result)
+        }
 
         // Combine and deduplicate
-        val all = (local + cinemetaResults + extensionResults)
+        val all = (local + cinemetaResults + primaryResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
         // Fuzzy matching: if exact results are few, broaden search
@@ -216,42 +329,116 @@ class CatalogRepository(
             score
         }
 
-        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Extensions: ${extensionResults.size})")
+        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Primary: ${primaryResults.size})")
         MediaRegistry.register(sorted)
         sorted
     }
 
-    private suspend fun searchExtensionsWithTimeout(query: String): List<Media> {
-        val channel = Channel<Media>()
-        val extensions = store.remoteExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 }
+    private fun expandQuery(raw: String): List<String> {
+        val q = raw.trim()
+        val list = mutableListOf(q)
+        val lower = q.lowercase()
+        if (lower.contains("avanger")) {
+            list += q.replace("avanger", "avenger", ignoreCase = true)
+            list += q.replace("avanger", "avengers", ignoreCase = true)
+        }
+        if (lower == "avenger") {
+            list += "Avengers"
+        }
+        if (lower.contains("spiderman")) {
+            list += q.replace("spiderman", "spider-man", ignoreCase = true)
+        }
+        if (lower.contains("ironman")) {
+            list += q.replace("ironman", "iron man", ignoreCase = true)
+        }
+        return list.distinct()
+    }
+
+    private fun normalizeQuery(query: String): String {
+        return query
+            .trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    // Levenshtein distance with fuzzy scoring
+    private fun fuzzyScore(a: String, b: String): Int {
+        if (a == b) return 100
+        if (a.isEmpty() || b.isEmpty()) return 0
         
-        coroutineScope {
-            for (extension in extensions) {
-                launch {
-                    try {
-                        val results = withTimeoutOrNull(5000) {
-                            searchExtension(extension, query)
-                        } ?: try {
-                            fallbackScraperSearch(extension.id, query)
-                        } catch (e: Exception) {
-                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                            emptyList()
-                        }
-                        results.forEach { channel.send(it) }
-                    } catch (e: Exception) {
-                        Log.e("LEOVONIX_Search", "Search failed for ${extension.id}: ${e.message}", e)
-                    }
-                }
+        val lenA = a.length
+        val lenB = b.length
+        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
+        
+        for (i in 0..lenA) dp[i][0] = i
+        for (j in 0..lenB) dp[0][j] = j
+        
+        for (i in 1..lenA) {
+            for (j in 1..lenB) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[i][j] = minOf(
+                    dp[i - 1][j] + 1,      // deletion
+                    dp[i][j - 1] + 1,      // insertion
+                    dp[i - 1][j - 1] + cost // substitution
+                )
             }
         }
         
-        val results = mutableListOf<Media>()
-        for (result in channel) {
-            results.add(result)
-        }
-        return results
+        val distance = dp[lenA][lenB]
+        val maxLen = maxOf(lenA, lenB)
+        val similarity = (1 - distance.toDouble() / maxLen) * 100
+        return similarity.toInt()
     }
 
+    private fun Media.matches(query: String): Boolean =
+        title.contains(query, ignoreCase = true) ||
+            genres.any { it.contains(query, ignoreCase = true) } ||
+            synopsis.contains(query, ignoreCase = true)
+
+    companion object {
+        private fun cleanText(text: String, maxLen: Int): String = text
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+            ?.let { if (it.length > maxLen) it.substring(0, maxLen - 1) + "…" else it }
+            ?: ""
+
+        private fun parseYear(text: String?): Int {
+            return try {
+                val match = Regex("\\b(19|20)\\d{2}\\b").find(text.orEmpty())
+                match?.value?.toInt() ?: 0
+            } catch (e: Exception) {
+                0
+            }
+        }
+
+        private fun parseDurationMinutes(runtime: String?): Int {
+            return try {
+                val nums = Regex("\\d+").findAll(runtime.orEmpty()).map { it.value.toInt() }.toList()
+                when (nums.size) {
+                    2 -> nums[0] * 60 + nums[1]
+                    1 -> nums[0]
+                    else -> 0
+                }
+            } catch (e: Exception) {
+                0
+            }
+        }
+
+        private fun absoluteUrl(base: String, url: String): String {
+            if (url.isBlank()) return url
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+            return try {
+                java.net.URI(base).resolve(url).toString()
+            } catch (e: Exception) {
+                url
+            }
+        }
+    }
+
+    // Missing methods for DetailScreen
     suspend fun loadEpisodes(media: Media): List<Season> {
         if (media.seasons.isNotEmpty()) return media.seasons
 
@@ -458,110 +645,6 @@ class CatalogRepository(
                         MediaRegistry.updateVideoUrl(media.id, url)
                         MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
                     }
-            }
-        }
-    }
-
-    private fun expandQuery(raw: String): List<String> {
-        val q = raw.trim()
-        val list = mutableListOf(q)
-        val lower = q.lowercase()
-        if (lower.contains("avanger")) {
-            list += q.replace("avanger", "avenger", ignoreCase = true)
-            list += q.replace("avanger", "avengers", ignoreCase = true)
-        }
-        if (lower == "avenger") {
-            list += "Avengers"
-        }
-        if (lower.contains("spiderman")) {
-            list += q.replace("spiderman", "spider-man", ignoreCase = true)
-        }
-        if (lower.contains("ironman")) {
-            list += q.replace("ironman", "iron man", ignoreCase = true)
-        }
-        return list.distinct()
-    }
-
-    private fun normalizeQuery(query: String): String {
-        return query
-            .trim()
-            .lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
-    // Levenshtein distance with fuzzy scoring
-    private fun fuzzyScore(a: String, b: String): Int {
-        if (a == b) return 100
-        if (a.isEmpty() || b.isEmpty()) return 0
-        
-        val lenA = a.length
-        val lenB = b.length
-        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
-        
-        for (i in 0..lenA) dp[i][0] = i
-        for (j in 0..lenB) dp[0][j] = j
-        
-        for (i in 1..lenA) {
-            for (j in 1..lenB) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[i][j] = minOf(
-                    dp[i - 1][j] + 1,      // deletion
-                    dp[i][j - 1] + 1,      // insertion
-                    dp[i - 1][j - 1] + cost // substitution
-                )
-            }
-        }
-        
-        val distance = dp[lenA][lenB]
-        val maxLen = maxOf(lenA, lenB)
-        val similarity = (1 - distance.toDouble() / maxLen) * 100
-        return similarity.toInt()
-    }
-
-    private fun Media.matches(query: String): Boolean =
-        title.contains(query, ignoreCase = true) ||
-            genres.any { it.contains(query, ignoreCase = true) } ||
-            synopsis.contains(query, ignoreCase = true)
-
-    companion object {
-        private fun cleanText(text: String, maxLen: Int): String = text
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .takeIf { it.isNotBlank() }
-            ?.let { if (it.length > maxLen) it.substring(0, maxLen - 1) + "…" else it }
-            ?: ""
-
-        private fun parseYear(text: String?): Int {
-            return try {
-                val match = Regex("\\b(19|20)\\d{2}\\b").find(text.orEmpty())
-                match?.value?.toInt() ?: 0
-            } catch (e: Exception) {
-                0
-            }
-        }
-
-        private fun parseDurationMinutes(runtime: String?): Int {
-            return try {
-                val nums = Regex("\\d+").findAll(runtime.orEmpty()).map { it.value.toInt() }.toList()
-                when (nums.size) {
-                    2 -> nums[0] * 60 + nums[1]
-                    1 -> nums[0]
-                    else -> 0
-                }
-            } catch (e: Exception) {
-                0
-            }
-        }
-
-        private fun absoluteUrl(base: String, url: String): String {
-            if (url.isBlank()) return url
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
-            return try {
-                java.net.URI(base).resolve(url).toString()
-            } catch (e: Exception) {
-                url
             }
         }
     }

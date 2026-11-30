@@ -31,8 +31,11 @@ class ExtensionStore(private val context: Context) {
     private val REMOTE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours
 
     val extensions: List<ExtensionInfo>
-        get() = (builtInExtensions + fetchRemoteExtensions() + customExtensions).map { 
-            if (it.id in disabledIds) it.copy(enabled = false) else it 
+        get() = (builtInExtensions + fetchRemoteExtensions() + customExtensions).map { ext ->
+            val userDisabled = ext.id in disabledIds
+            val builtInDefault = builtInExtensions.firstOrNull { it.id == ext.id }?.enabled ?: true
+            val shouldEnable = !userDisabled && (ext.enabled || builtInDefault)
+            if (userDisabled || !shouldEnable) ext.copy(enabled = false) else ext
         }
 
     val remoteExtensions: List<ExtensionInfo>

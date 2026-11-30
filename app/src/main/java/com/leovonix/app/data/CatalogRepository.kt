@@ -28,18 +28,24 @@ class CatalogRepository(private val store: ExtensionStore) {
 
     private suspend fun loadPluginCatalog(extension: ExtensionInfo, type: String, catalogId: String): List<Media> {
         val plugin = store.pluginLoader.loadPlugin(extension)
-            ?: return emptyList()
-        val manifest = plugin.getManifest()
-        val catalog = manifest.catalogs.firstOrNull { it.type == type && it.id == catalogId }
-            ?: return emptyList()
-        val results = withContext(Dispatchers.IO) {
-            runCatching {
-                val result = plugin.getCatalog(type, catalogId, null)
-                result.metas.map { meta -> metaToMedia(meta, extension) }
-            }.getOrDefault(emptyList())
+        val pluginResults = if (plugin != null) {
+            val manifest = plugin.getManifest()
+            val catalog = manifest.catalogs.firstOrNull { it.type == type && it.id == catalogId }
+            if (catalog != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val result = plugin.getCatalog(type, catalogId, null)
+                        result.metas.map { meta -> metaToMedia(meta, extension) }
+                    }.getOrDefault(emptyList())
+                }
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
         }
-        if (results.isEmpty()) {
-            // Fallback to built-in scrapers when plugin returns no results
+        if (pluginResults.isEmpty()) {
+            // Fallback to built-in scrapers when plugin fails to load or returns no results
             return when (extension.id) {
                 "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList())
                 "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
@@ -48,20 +54,23 @@ class CatalogRepository(private val store: ExtensionStore) {
                 else -> emptyList()
             }
         }
-        return results
+        return pluginResults
     }
 
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
         val plugin = store.pluginLoader.loadPlugin(extension)
-            ?: return emptyList()
-        val results = withContext(Dispatchers.IO) {
-            runCatching {
-                val result = plugin.search(query, null)
-                result.metas.map { meta -> metaToMedia(meta, extension) }
-            }.getOrDefault(emptyList())
+        val pluginResults = if (plugin != null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val result = plugin.search(query, null)
+                    result.metas.map { meta -> metaToMedia(meta, extension) }
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
         }
-        if (results.isEmpty()) {
-            // Fallback to built-in scrapers when plugin returns no results
+        if (pluginResults.isEmpty()) {
+            // Fallback to built-in scrapers when plugin fails to load or returns no results
             return when (extension.id) {
                 "hindmoviez" -> runCatching { HindMoviezScraper.search(query) }.getOrDefault(emptyList())
                 "hdhub4u" -> runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
@@ -70,7 +79,7 @@ class CatalogRepository(private val store: ExtensionStore) {
                 else -> emptyList()
             }
         }
-        return results
+        return pluginResults
     }
 
     private fun metaToMedia(meta: PluginLoader.PluginMeta, extension: ExtensionInfo): Media {

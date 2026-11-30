@@ -51,6 +51,14 @@ class CatalogRepository(private val store: ExtensionStore) {
                 "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
                 "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList())
                 "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList())
+                "hianime" -> runCatching { HiAnimeScraper.search("2024") }.getOrDefault(emptyList())
+                "animepahe" -> runCatching { AnimePaheScraper.search("2024") }.getOrDefault(emptyList())
+                "goojara" -> runCatching { GoojaraScraper.search("2024") }.getOrDefault(emptyList())
+                "cinemacity" -> runCatching { CinemacityScraper.search("2024") }.getOrDefault(emptyList())
+                "torrastream" -> runCatching { TorraStreamScraper.search("2024") }.getOrDefault(emptyList())
+                "yts" -> runCatching { YTSScraper.search("2024") }.getOrDefault(emptyList())
+                "streamplay" -> runCatching { StreamPlayScraper.search("2024") }.getOrDefault(emptyList())
+                "allmovieland" -> runCatching { AllMovieLandScraper.search("2024") }.getOrDefault(emptyList())
                 else -> emptyList()
             }
         }
@@ -76,6 +84,14 @@ class CatalogRepository(private val store: ExtensionStore) {
                 "hdhub4u" -> runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
                 "vegamovies" -> runCatching { VegaMoviesScraper.search(query) }.getOrDefault(emptyList())
                 "youtube" -> runCatching { YouTubeScraper.search(query) }.getOrDefault(emptyList())
+                "hianime" -> runCatching { HiAnimeScraper.search(query) }.getOrDefault(emptyList())
+                "animepahe" -> runCatching { AnimePaheScraper.search(query) }.getOrDefault(emptyList())
+                "goojara" -> runCatching { GoojaraScraper.search(query) }.getOrDefault(emptyList())
+                "cinemacity" -> runCatching { CinemacityScraper.search(query) }.getOrDefault(emptyList())
+                "torrastream" -> runCatching { TorraStreamScraper.search(query) }.getOrDefault(emptyList())
+                "yts" -> runCatching { YTSScraper.search(query) }.getOrDefault(emptyList())
+                "streamplay" -> runCatching { StreamPlayScraper.search(query) }.getOrDefault(emptyList())
+                "allmovieland" -> runCatching { AllMovieLandScraper.search(query) }.getOrDefault(emptyList())
                 else -> emptyList()
             }
         }

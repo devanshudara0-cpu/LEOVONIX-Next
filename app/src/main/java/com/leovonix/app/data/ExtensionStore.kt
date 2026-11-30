@@ -19,6 +19,7 @@ class ExtensionStore(context: Context) {
     private var disabledIds by mutableStateOf(loadDisabled())
 
     val pluginLoader = PluginLoader(context)
+    val leoVonixBridge = LeoVonixPluginBridge(context)
 
     val extensions: List<ExtensionInfo>
         get() = builtInExtensions.map { 

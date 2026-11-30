@@ -440,6 +440,10 @@ private fun SearchScreen(
             .filter { matchesFilter(it, selectedGenre) }
     }
 
+    // Persistent search scope that survives recomposition
+    val searchScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO) }
+    var currentSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     LaunchedEffect(query) {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
@@ -449,19 +453,35 @@ private fun SearchScreen(
             return@LaunchedEffect
         }
         delay(350)
+        
+        // Cancel previous search if still running
+        currentSearchJob?.cancel()
+        
         remoteLoading = true
         remoteError = null
-        try {
-            val outcome = withTimeoutOrNull(5000) { catalog.search(trimmed) }
-            remoteResults = outcome?.filter { !it.posterUrl.contains("picsum.photos") }
-                ?: emptyList()
-        } catch (e: Exception) {
-            remoteError = "Search failed: ${e.message}"
-            Log.e("LEOVONIX_SearchScreen", "Search error: ${e.message}", e)
-        } finally {
-            remoteLoading = false
+        
+        currentSearchJob = searchScope.launch {
+            try {
+                val outcome = withTimeoutOrNull(5000) { catalog.search(trimmed) }
+                val filtered = outcome?.filter { !it.posterUrl.contains("picsum.photos") }
+                    ?: emptyList()
+                
+                // Update UI state on main dispatcher
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    remoteResults = filtered
+                    remoteLoading = false
+                    remoteError = null
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Search was cancelled, ignore
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    remoteError = "Search failed: ${e.message}"
+                    remoteLoading = false
+                    Log.e("LEOVONIX_SearchScreen", "Search error: ${e.message}", e)
+                }
+            }
         }
-    }
 
     ScreenBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1793,6 +1813,10 @@ private fun ExtensionDetailScreen(
     var searchLoading by remember(extension.id) { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
+    // Persistent search scope that survives recomposition
+    val searchScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO) }
+    var currentSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     LaunchedEffect(searchQuery, extension.id) {
         val trimmed = searchQuery.trim()
         if (trimmed.length < 2) {
@@ -1801,20 +1825,34 @@ private fun ExtensionDetailScreen(
             return@LaunchedEffect
         }
         delay(350)
+        
+        // Cancel previous search if still running
+        currentSearchJob?.cancel()
+        
         searchLoading = true
         searchError = null
-        try {
-            val results = withTimeoutOrNull(5000) {
-                runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
-            } ?: emptyList()
-            searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
-        } catch (e: Exception) {
-            searchError = "Search failed: ${e.message}"
-            Log.e("LEOVONIX_ExtDetail", "Search error for ${extension.id}: ${e.message}", e)
-        } finally {
-            searchLoading = false
+        
+        currentSearchJob = searchScope.launch {
+            try {
+                val results = withTimeoutOrNull(5000) {
+                    runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+                } ?: emptyList()
+                
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
+                    searchLoading = false
+                    searchError = null
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Search was cancelled, ignore
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    searchError = "Search failed: ${e.message}"
+                    searchLoading = false
+                    Log.e("LEOVONIX_ExtDetail", "Search error for ${extension.id}: ${e.message}", e)
+                }
+            }
         }
-    }
 
     val quickTerms = remember {
         listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune")

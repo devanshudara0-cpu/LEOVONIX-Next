@@ -14,16 +14,17 @@ object Network {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 LEOVONIX/1.0"
 
-    private const val MAX_RETRIES = 3
-    private const val BASE_DELAY_MS = 1000L
+    private const val MAX_RETRIES = 2
+    private const val BASE_DELAY_MS = 500L
 
     val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 2, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
         .build()
 
     suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
@@ -52,7 +53,7 @@ object Network {
             }
         } catch (e: Exception) {
             if (attempt < MAX_RETRIES) {
-                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 500).toLong()
+                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 200).toLong()
                 Thread.sleep(delay)
                 return getTextWithRetry(url, headers, attempt + 1)
             }
@@ -88,7 +89,7 @@ object Network {
             }
         } catch (e: Exception) {
             if (attempt < MAX_RETRIES) {
-                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 500).toLong()
+                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 200).toLong()
                 Thread.sleep(delay)
                 return postJsonWithRetry(url, jsonBody, headers, attempt + 1)
             }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -178,209 +179,32 @@ class CatalogRepository(
     }
 
     private suspend fun runScraperSafe(name: String, scraper: suspend () -> List<Media>): List<Media> {
-        try {
-            val results = withTimeoutOrNull(5000) { scraper() } ?: emptyList()
-            Log.d("LEOVONIX_Search", "$name returned ${results.size} results")
-            return results
-        } catch (e: Exception) {
-            Log.e("LEOVONIX_Search", "Built-in scraper $name failed: ${e.message}", e)
-            return emptyList()
+        return withContext(Dispatchers.IO) {
+            try {
+                val results = withTimeoutOrNull(4000) { scraper() } ?: emptyList()
+                Log.d("LEOVONIX_Search", "$name returned ${results.size} results")
+                results
+            } catch (e: Exception) {
+                Log.e("LEOVONIX_Search", "Built-in scraper $name failed: ${e.message}", e)
+                emptyList()
+            }
         }
     }
 
-    /** Legacy synchronous search with 5-second hard timeout and built-in scrapers */
-    suspend fun search(query: String): List<Media> = withTimeoutOrNull(5000) {
-        coroutineScope {
-            val trimmed = query.trim()
-            if (trimmed.isBlank()) return@coroutineScope demoCatalog
-            if (trimmed.length < 2) return@coroutineScope demoCatalog.filter { it.matches(trimmed) }
-
-            val local = demoCatalog.filter { it.matches(trimmed) }
-            val normalizedQuery = normalizeQuery(trimmed)
-            val queries = expandQuery(trimmed)
-
-            // 1. Cinemeta search (primary, fast) - runs in parallel
-            val cinemetaDeferred = queries.map { q ->
-                async {
-                    try {
-                        cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
-                    } catch (e: Exception) {
-                        Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
-                        emptyList<Media>()
-                    }
-                }
-            }
-
-            // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait)
-            val builtInDeferred = async { runBuiltInScrapers(normalizedQuery) }
-
-            // 3. Primary extensions search with timeout (top 10 fast providers)
-            val primaryExtensions = store.remoteExtensions
-                .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
-                .take(10)
-
-            val channel = Channel<Media>()
-            coroutineScope {
-                for (extension in primaryExtensions) {
-                    launch {
-                        try {
-                            val results = withTimeoutOrNull(4500) {
-                                searchExtension(extension, normalizedQuery)
-                            } ?: try {
-                                fallbackScraperSearch(extension.id, normalizedQuery)
-                            } catch (e: Exception) {
-                                Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                                emptyList()
-                            }
-                            results.forEach { channel.send(it) }
-                        } catch (e: Exception) {
-                            Log.e("LEOVONIX_Search", "Primary search failed for ${extension.id}: ${e.message}", e)
-                        }
-                    }
-                }
-            }
-
-            val primaryResults = mutableListOf<Media>()
-            for (result in channel) {
-                primaryResults.add(result)
-            }
-
-            // Wait for all parallel searches
-            val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
-            val builtInResults = builtInDeferred.await()
-
-            // Combine and deduplicate
-            val all = (local + cinemetaResults + builtInResults + primaryResults)
-                .filter { !it.posterUrl.contains("picsum.photos") }
-
-            // Fuzzy matching: if exact results are few, broaden search
-            val exactMatches = all.filter { fuzzyScore(it.title, trimmed) >= 90 }
-            val workingSet = if (exactMatches.size < 3) all else exactMatches
-
-            val deduplicated = workingSet
-                .groupBy { it.title.lowercase().replace(Regex("""\b(19\d\d|20\d\d)\b"""), "").replace(Regex("[^a-z0-9]"), "").trim() }
-                .mapValues { (_, group) ->
-                    group.maxByOrNull {
-                        (if (it.videoUrl.isNotBlank()) 30 else 0) +
-                        it.year +
-                        (if (it.rating > 8.0) 20 else 0)
-                    } ?: group.first()
-                }
-                .values
-                .toList()
-
-            // Enhanced scoring with fuzzy matching
-            val sorted = deduplicated.sortedByDescending { media ->
-                var score = 0
-                val lowerTitle = media.title.lowercase()
-                val lowerQ = trimmed.lowercase()
-
-                // Exact match bonuses
-                if (lowerTitle == lowerQ) score += 1000
-                else if (lowerTitle.startsWith(lowerQ)) score += 500
-                else if (lowerTitle.contains(lowerQ)) score += 300
-
-                // Fuzzy match score (Levenshtein-based)
-                val fuzzy = fuzzyScore(lowerTitle, lowerQ)
-                if (fuzzy >= 95) score += 200
-                else if (fuzzy >= 85) score += 150
-                else if (fuzzy >= 75) score += 100
-                else if (fuzzy >= 65) score += 50
-
-                // Query expansion bonuses
-                queries.forEach { q ->
-                    if (lowerTitle.contains(q.lowercase())) score += 50
-                }
-
-                // Quality bonuses
-                score += (media.rating * 10).toInt()
-                score += media.year
-
-                score
-            }
-
-            Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Built-in: ${builtInResults.size}, Primary: ${primaryResults.size})")
-            MediaRegistry.register(sorted)
-            sorted
-        }
-    } ?: runCatching {
-        // Timeout fallback - run built-in scrapers directly
-        Log.w("LEOVONIX_Search", "Search timed out after 5s, running built-in scrapers as fallback")
-        runBuiltInScrapers(normalizeQuery(query.trim()))
-    }.getOrDefault(demoCatalog)
-
-    /** Returns a streaming Flow that emits results progressively as they arrive from fast providers */
-    fun searchStream(query: String): kotlinx.coroutines.flow.SharedFlow<Media> {
-        return kotlinx.coroutines.flow.channelFlow {
-            val trimmed = query.trim()
-            if (trimmed.isBlank()) {
-                demoCatalog.forEach { send(it) }
-                return@channelFlow
-            }
-            if (trimmed.length < 2) return@channelFlow
-
-            val normalizedQuery = normalizeQuery(trimmed)
-            val queries = expandQuery(normalizedQuery)
-
-            // Cinemeta search (primary, fast)
-            coroutineScope {
-                val cinemetaDeferred = queries.map { q ->
-                    async {
-                        try {
-                            cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
-                        } catch (e: Exception) {
-                            Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
-                            emptyList<Media>()
-                        }
-                    }
-                }
-                val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
-                cinemetaResults.forEach { send(it) }
-            }
-
-            // Primary extensions search (top 8-10 fast providers)
-            coroutineScope {
-                val primaryExtensions = store.remoteExtensions
-                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
-                    .take(10)
-
-                for (extension in primaryExtensions) {
-                    val results = withTimeoutOrNull(4500) {
-                        searchExtension(extension, normalizedQuery)
-                    } ?: try {
-                        fallbackScraperSearch(extension.id, normalizedQuery)
-                    } catch (e: Exception) {
-                        Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                        emptyList()
-                    }
-                    results.forEach { send(it) }
-                }
-            }
-
-            // Remaining extensions (non-primary) - optional, slower
-            for (extension in store.remoteExtensions
-                .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.contains(it.id) && it.enabled }) {
-                try {
-                    val results = withTimeoutOrNull(3000) {
-                        searchExtension(extension, normalizedQuery)
-                    } ?: emptyList()
-                    results.forEach { send(it) }
-                } catch (e: Exception) {
-                    Log.w("LEOVONIX_Search", "Remaining search failed for ${extension.id}: ${e.message}")
-                }
-            }
-        }
-        .distinctUntilChanged { a, b -> a.id == b.id }
-        .shareIn(
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO),
-            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(),
-            replay = 1
-        ) as kotlinx.coroutines.flow.SharedFlow<Media>
+    /** Main synchronous search with 5-second hard timeout - runs on IO dispatcher */
+    suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(5000) {
+            runCatching {
+                doSearch(query)
+            }.getOrDefault(demoCatalog)
+        } ?: runCatching {
+            // Timeout fallback - run built-in scrapers directly
+            Log.w("LEOVONIX_Search", "Search timed out after 5s, running built-in scrapers as fallback")
+            runBuiltInScrapers(normalizeQuery(query.trim()))
+        }.getOrDefault(demoCatalog)
     }
 
-    /** Legacy synchronous search for backward compatibility (deprecated - use search() above) */
-    @Deprecated("Use search() with 5s timeout instead")
-    suspend fun searchLegacy(query: String): List<Media> = coroutineScope {
+    private suspend fun doSearch(query: String): List<Media> = coroutineScope {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
         if (trimmed.length < 2) return@coroutineScope demoCatalog.filter { it.matches(trimmed) }
@@ -389,7 +213,7 @@ class CatalogRepository(
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(trimmed)
 
-        // Cinemeta search (primary)
+        // 1. Cinemeta search (primary, fast) - runs in parallel
         val cinemetaDeferred = queries.map { q ->
             async {
                 try {
@@ -401,9 +225,10 @@ class CatalogRepository(
             }
         }
 
-        val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+        // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait)
+        val builtInDeferred = async { runBuiltInScrapers(normalizedQuery) }
 
-        // Primary extensions search with timeout
+        // 3. Primary extensions search with timeout (top 10 fast providers)
         val primaryExtensions = store.remoteExtensions
             .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
             .take(10)
@@ -413,7 +238,7 @@ class CatalogRepository(
             for (extension in primaryExtensions) {
                 launch {
                     try {
-                        val results = withTimeoutOrNull(4500) {
+                        val results = withTimeoutOrNull(3500) {
                             searchExtension(extension, normalizedQuery)
                         } ?: try {
                             fallbackScraperSearch(extension.id, normalizedQuery)
@@ -434,8 +259,12 @@ class CatalogRepository(
             primaryResults.add(result)
         }
 
+        // Wait for all parallel searches
+        val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+        val builtInResults = builtInDeferred.await()
+
         // Combine and deduplicate
-        val all = (local + cinemetaResults + primaryResults)
+        val all = (local + cinemetaResults + builtInResults + primaryResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
         // Fuzzy matching: if exact results are few, broaden search
@@ -484,113 +313,78 @@ class CatalogRepository(
             score
         }
 
-        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Primary: ${primaryResults.size})")
+        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Built-in: ${builtInResults.size}, Primary: ${primaryResults.size})")
         MediaRegistry.register(sorted)
         sorted
     }
 
-    private fun expandQuery(raw: String): List<String> {
-        val q = raw.trim()
-        val list = mutableListOf(q)
-        val lower = q.lowercase()
-        if (lower.contains("avanger")) {
-            list += q.replace("avanger", "avenger", ignoreCase = true)
-            list += q.replace("avanger", "avengers", ignoreCase = true)
-        }
-        if (lower == "avenger") {
-            list += "Avengers"
-        }
-        if (lower.contains("spiderman")) {
-            list += q.replace("spiderman", "spider-man", ignoreCase = true)
-        }
-        if (lower.contains("ironman")) {
-            list += q.replace("ironman", "iron man", ignoreCase = true)
-        }
-        return list.distinct()
-    }
-
-    private fun normalizeQuery(query: String): String {
-        return query
-            .trim()
-            .lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
-    // Levenshtein distance with fuzzy scoring
-    private fun fuzzyScore(a: String, b: String): Int {
-        if (a == b) return 100
-        if (a.isEmpty() || b.isEmpty()) return 0
-
-        val lenA = a.length
-        val lenB = b.length
-        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
-
-        for (i in 0..lenA) dp[i][0] = i
-        for (j in 0..lenB) dp[0][j] = j
-
-        for (i in 1..lenA) {
-            for (j in 1..lenB) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[i][j] = minOf(
-                    dp[i - 1][j] + 1,      // deletion
-                    dp[i][j - 1] + 1,      // insertion
-                    dp[i - 1][j - 1] + cost // substitution
-                )
+    /** Returns a streaming Flow that emits results progressively as they arrive from fast providers */
+    suspend fun searchStream(query: String): kotlinx.coroutines.flow.SharedFlow<Media> = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.flow.channelFlow {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) {
+                demoCatalog.forEach { send(it) }
+                return@channelFlow
             }
-        }
+            if (trimmed.length < 2) return@channelFlow
 
-        val distance = dp[lenA][lenB]
-        val maxLen = maxOf(lenA, lenB)
-        val similarity = (1 - distance.toDouble() / maxLen) * 100
-        return similarity.toInt()
-    }
+            val normalizedQuery = normalizeQuery(trimmed)
+            val queries = expandQuery(normalizedQuery)
 
-    private fun Media.matches(query: String): Boolean =
-        title.contains(query, ignoreCase = true) ||
-            genres.any { it.contains(query, ignoreCase = true) } ||
-            synopsis.contains(query, ignoreCase = true)
-
-    companion object {
-        private fun cleanText(text: String, maxLen: Int): String = text
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .takeIf { it.isNotBlank() }
-            ?.let { if (it.length > maxLen) it.substring(0, maxLen - 1) + "…" else it }
-            ?: ""
-
-        private fun parseYear(text: String?): Int {
-            return try {
-                val match = Regex("\\b(19|20)\\d{2}\\b").find(text.orEmpty())
-                match?.value?.toInt() ?: 0
-            } catch (e: Exception) {
-                0
-            }
-        }
-
-        private fun parseDurationMinutes(runtime: String?): Int {
-            return try {
-                val nums = Regex("\\d+").findAll(runtime.orEmpty()).map { it.value.toInt() }.toList()
-                when (nums.size) {
-                    2 -> nums[0] * 60 + nums[1]
-                    1 -> nums[0]
-                    else -> 0
+            // Cinemeta search (primary, fast)
+            coroutineScope {
+                val cinemetaDeferred = queries.map { q ->
+                    async {
+                        try {
+                            cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
+                        } catch (e: Exception) {
+                            Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
+                            emptyList<Media>()
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                0
+                val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+                cinemetaResults.forEach { send(it) }
             }
-        }
 
-        private fun absoluteUrl(base: String, url: String): String {
-            if (url.isBlank()) return url
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
-            return try {
-                java.net.URI(base).resolve(url).toString()
-            } catch (e: Exception) {
-                url
+            // Primary extensions search (top 8-10 fast providers)
+            coroutineScope {
+                val primaryExtensions = store.remoteExtensions
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.contains(it.id) && it.enabled }
+                    .take(10)
+
+                for (extension in primaryExtensions) {
+                    val results = withTimeoutOrNull(3500) {
+                        searchExtension(extension, normalizedQuery)
+                    } ?: try {
+                        fallbackScraperSearch(extension.id, normalizedQuery)
+                    } catch (e: Exception) {
+                        Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
+                        emptyList()
+                    }
+                    results.forEach { send(it) }
+                }
+            }
+
+            // Remaining extensions (non-primary) - optional, slower
+            for (extension in store.remoteExtensions
+                .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.contains(it.id) && it.enabled }) {
+                try {
+                    val results = withTimeoutOrNull(3000) {
+                        searchExtension(extension, normalizedQuery)
+                    } ?: emptyList()
+                    results.forEach { send(it) }
+                } catch (e: Exception) {
+                    Log.w("LEOVONIX_Search", "Remaining search failed for ${extension.id}: ${e.message}")
+                }
             }
         }
+        .distinctUntilChanged { a, b -> a.id == b.id }
+        .shareIn(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO),
+            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(),
+            replay = 1
+        ) as kotlinx.coroutines.flow.SharedFlow<Media>
     }
 
     // Missing methods for DetailScreen
@@ -800,6 +594,110 @@ class CatalogRepository(
                         MediaRegistry.updateVideoUrl(media.id, url)
                         MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
                     }
+            }
+        }
+    }
+
+    private fun expandQuery(raw: String): List<String> {
+        val q = raw.trim()
+        val list = mutableListOf(q)
+        val lower = q.lowercase()
+        if (lower.contains("avanger")) {
+            list += q.replace("avanger", "avenger", ignoreCase = true)
+            list += q.replace("avanger", "avengers", ignoreCase = true)
+        }
+        if (lower == "avenger") {
+            list += "Avengers"
+        }
+        if (lower.contains("spiderman")) {
+            list += q.replace("spiderman", "spider-man", ignoreCase = true)
+        }
+        if (lower.contains("ironman")) {
+            list += q.replace("ironman", "iron man", ignoreCase = true)
+        }
+        return list.distinct()
+    }
+
+    private fun normalizeQuery(query: String): String {
+        return query
+            .trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    // Levenshtein distance with fuzzy scoring
+    private fun fuzzyScore(a: String, b: String): Int {
+        if (a == b) return 100
+        if (a.isEmpty() || b.isEmpty()) return 0
+
+        val lenA = a.length
+        val lenB = b.length
+        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
+
+        for (i in 0..lenA) dp[i][0] = i
+        for (j in 0..lenB) dp[0][j] = j
+
+        for (i in 1..lenA) {
+            for (j in 1..lenB) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[i][j] = minOf(
+                    dp[i - 1][j] + 1,      // deletion
+                    dp[i][j - 1] + 1,      // insertion
+                    dp[i - 1][j - 1] + cost // substitution
+                )
+            }
+        }
+
+        val distance = dp[lenA][lenB]
+        val maxLen = maxOf(lenA, lenB)
+        val similarity = (1 - distance.toDouble() / maxLen) * 100
+        return similarity.toInt()
+    }
+
+    private fun Media.matches(query: String): Boolean =
+        title.contains(query, ignoreCase = true) ||
+            genres.any { it.contains(query, ignoreCase = true) } ||
+            synopsis.contains(query, ignoreCase = true)
+
+    companion object {
+        private fun cleanText(text: String, maxLen: Int): String = text
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+            ?.let { if (it.length > maxLen) it.substring(0, maxLen - 1) + "…" else it }
+            ?: ""
+
+        private fun parseYear(text: String?): Int {
+            return try {
+                val match = Regex("\\b(19|20)\\d{2}\\b").find(text.orEmpty())
+                match?.value?.toInt() ?: 0
+            } catch (e: Exception) {
+                0
+            }
+        }
+
+        private fun parseDurationMinutes(runtime: String?): Int {
+            return try {
+                val nums = Regex("\\d+").findAll(runtime.orEmpty()).map { it.value.toInt() }.toList()
+                when (nums.size) {
+                    2 -> nums[0] * 60 + nums[1]
+                    1 -> nums[0]
+                    else -> 0
+                }
+            } catch (e: Exception) {
+                0
+            }
+        }
+
+        private fun absoluteUrl(base: String, url: String): String {
+            if (url.isBlank()) return url
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+            return try {
+                java.net.URI(base).resolve(url).toString()
+            } catch (e: Exception) {
+                url
             }
         }
     }

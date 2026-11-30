@@ -482,6 +482,7 @@ private fun SearchScreen(
                 }
             }
         }
+    }
 
     ScreenBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2113,7 +2114,6 @@ private fun ExtensionDetailScreen(
             }
         }
     }
-}
 }
             }
         }

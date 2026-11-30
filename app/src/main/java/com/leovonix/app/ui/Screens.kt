@@ -1853,6 +1853,7 @@ private fun ExtensionDetailScreen(
                 }
             }
         }
+    }
 
     val quickTerms = remember {
         listOf("Game of Thrones", "Avengers", "Pushpa 2", "Mirzapur", "Demon Slayer", "Dune")
@@ -2108,11 +2109,12 @@ private fun ExtensionDetailScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                     )
-                                }
-                            }
-                        }
-                    }
-                }
+}
+            }
+        }
+    }
+}
+}
             }
         }
     }

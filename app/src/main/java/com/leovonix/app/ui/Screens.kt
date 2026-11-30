@@ -423,6 +423,7 @@ private fun SearchScreen(
     var remoteResults by remember { mutableStateOf<List<Media>>(emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
+    var sourceStatus by remember { mutableStateOf<String?>(null) }
     val filters = remember {
         listOf("All", "Movies", "Web Series", "Anime", "4K Movies", "Bollywood & Hindi", "Global")
     }
@@ -466,23 +467,23 @@ private fun SearchScreen(
         
         currentSearchJob = searchScope.launch {
             try {
-                val outcome = withTimeoutOrNull(5000) { catalog.search(trimmed) }
-                val filtered = outcome?.filter { !it.posterUrl.contains("picsum.photos") }
-                    ?: emptyList()
+                // Removed outer withTimeoutOrNull — catalog.search() already has its own 5s timeout + fallback
+                val outcome = catalog.search(trimmed)
+                val filtered = outcome.filter { !it.posterUrl.contains("picsum.photos") }
                 
                 // Update UI state on main dispatcher
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     remoteResults = filtered
                     remoteLoading = false
                     remoteError = null
+                    sourceStatus = if (filtered.isEmpty()) {
+                        "0 results — sources queried: ${catalog.activeExtensionCount}, returned 0 items"
+                    } else null
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                // Search was cancelled, ignore
             } catch (e: Exception) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     remoteError = "Search failed: ${e.message}"
                     remoteLoading = false
-                    Log.e("LEOVONIX_SearchScreen", "Search error: ${e.message}", e)
                 }
             }
         }
@@ -588,11 +589,28 @@ private fun SearchScreen(
                     )
                 }
             } else if (results.isEmpty() && !remoteLoading) {
-                EmptyState(
-                    icon = Icons.Rounded.Search,
-                    title = "No results found",
-                    message = "Try a different spelling or shorter query (e.g., \"GoT\" for Game of Thrones)."
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    EmptyState(
+                        icon = Icons.Rounded.Search,
+                        title = "No results found",
+                        message = "Try a different spelling or shorter query (e.g., \"GoT\" for Game of Thrones)."
+                    )
+                    sourceStatus?.let { status ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = status,
+                            color = TextSecondary.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = AppPadding)
+                        )
+                    }
+                }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),

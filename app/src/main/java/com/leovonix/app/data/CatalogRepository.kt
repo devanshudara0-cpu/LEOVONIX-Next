@@ -18,6 +18,9 @@ class CatalogRepository(
     private val store: ExtensionStore
 ) {
 
+    val activeExtensionCount: Int
+        get() = store.remoteExtensions.size
+
     private val cinemetaProvider = CinemetaSearchProvider()
     private val leoVonixBridge = LeoVonixPluginBridge(store.pluginLoader.context)
 

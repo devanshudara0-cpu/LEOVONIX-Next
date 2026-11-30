@@ -1,44 +1,169 @@
 package com.leovonix.app.data
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 object MediaRegistry {
-    private val items = ConcurrentHashMap<String, Media>()
-    private val qualityStreams = ConcurrentHashMap<String, Map<String, String>>()
+    private val MAX_ITEMS = 2000
+    private val MAX_QUALITY_STREAMS = 500
+    private val ITEM_TTL_MS = 24 * 60 * 60 * 1000L
+    private val QUALITY_TTL_MS = 6 * 60 * 60 * 1000L
+
+    private val items = ConcurrentHashMap<String, CacheEntry<Media>>()
+    private val qualityStreams = ConcurrentHashMap<String, CacheEntry<Map<String, String>>>()
+    private val accessOrder = ConcurrentLinkedQueue<String>()
+    private val qualityAccessOrder = ConcurrentLinkedQueue<String>()
+    private val cleanupIntervalMs = TimeUnit.MINUTES.toMillis(10)
+    private val lastCleanup = AtomicLong(System.currentTimeMillis())
+
+    private data class CacheEntry<T>(
+        val value: T,
+        val timestamp: Long = System.currentTimeMillis()
+    ) {
+        fun isExpired(ttlMs: Long): Boolean = System.currentTimeMillis() - timestamp > ttlMs
+    }
 
     fun register(media: Media) {
-        items[media.id] = media
+        maybeCleanup()
+        items[media.id] = CacheEntry(media)
+        accessOrder.add(media.id)
+        enforceSizeLimit()
     }
 
     fun register(all: Iterable<Media>) {
-        all.forEach(::register)
+        maybeCleanup()
+        all.forEach { media ->
+            items[media.id] = CacheEntry(media)
+            accessOrder.add(media.id)
+        }
+        enforceSizeLimit()
     }
 
-    fun find(id: String): Media? = items[id]
+    fun find(id: String): Media? {
+        val entry = items[id]
+        if (entry == null || entry.isExpired(ITEM_TTL_MS)) {
+            items.remove(id)
+            return null
+        }
+        accessOrder.add(id)
+        return entry.value
+    }
 
     fun byProvider(providerId: String): List<Media> =
-        items.values.filter { it.providerId == providerId }
+        items.values
+            .filter { !it.isExpired(ITEM_TTL_MS) }
+            .map { it.value }
+            .filter { it.providerId == providerId }
 
     fun bySource(source: String): List<Media> =
-        items.values.filter { it.source == source }.sortedBy { it.title }
+        items.values
+            .filter { !it.isExpired(ITEM_TTL_MS) }
+            .map { it.value }
+            .filter { it.source == source }
+            .sortedBy { it.title }
 
     fun updateVideoUrl(id: String, url: String): Media? {
-        val current = items[id] ?: return null
-        val updated = current.copy(videoUrl = url)
-        items[id] = updated
+        val entry = items[id] ?: return null
+        if (entry.isExpired(ITEM_TTL_MS)) {
+            items.remove(id)
+            return null
+        }
+        val updated = entry.value.copy(videoUrl = url)
+        items[id] = CacheEntry(updated)
+        accessOrder.add(id)
         return updated
     }
 
     fun updateSeasons(id: String, seasons: List<Season>): Media? {
-        val current = items[id] ?: return null
-        val updated = current.copy(isSeries = true, seasons = seasons)
-        items[id] = updated
+        val entry = items[id] ?: return null
+        if (entry.isExpired(ITEM_TTL_MS)) {
+            items.remove(id)
+            return null
+        }
+        val updated = entry.value.copy(isSeries = true, seasons = seasons)
+        items[id] = CacheEntry(updated)
+        accessOrder.add(id)
         return updated
     }
 
     fun putQualityStreams(mediaId: String, streams: Map<String, String>) {
-        qualityStreams[mediaId] = streams
+        maybeCleanup()
+        qualityStreams[mediaId] = CacheEntry(streams)
+        qualityAccessOrder.add(mediaId)
+        enforceQualitySizeLimit()
     }
 
-    fun getQualityStreams(mediaId: String): Map<String, String>? = qualityStreams[mediaId]
+    fun getQualityStreams(mediaId: String): Map<String, String>? {
+        val entry = qualityStreams[mediaId]
+        if (entry == null || entry.isExpired(QUALITY_TTL_MS)) {
+            qualityStreams.remove(mediaId)
+            return null
+        }
+        qualityAccessOrder.add(mediaId)
+        return entry.value
+    }
+
+    private fun maybeCleanup() {
+        val now = System.currentTimeMillis()
+        if (now - lastCleanup.get() > cleanupIntervalMs) {
+            if (lastCleanup.compareAndSet(lastCleanup.get(), now)) {
+                cleanup()
+            }
+        }
+    }
+
+    private fun cleanup() {
+        val keysToRemove = mutableListOf<String>()
+        items.forEach { (key, entry) ->
+            if (entry.isExpired(ITEM_TTL_MS)) keysToRemove.add(key)
+        }
+        keysToRemove.forEach { items.remove(it) }
+
+        val qualityKeysToRemove = mutableListOf<String>()
+        qualityStreams.forEach { (key, entry) ->
+            if (entry.isExpired(QUALITY_TTL_MS)) qualityKeysToRemove.add(key)
+        }
+        qualityKeysToRemove.forEach { qualityStreams.remove(it) }
+
+        val validIds = items.keys.toSet()
+        val iterator = accessOrder.iterator()
+        while (iterator.hasNext()) {
+            if (!validIds.contains(iterator.next())) {
+                iterator.remove()
+            }
+        }
+
+        val validQualityIds = qualityStreams.keys.toSet()
+        val qIterator = qualityAccessOrder.iterator()
+        while (qIterator.hasNext()) {
+            if (!validQualityIds.contains(qIterator.next())) {
+                qIterator.remove()
+            }
+        }
+    }
+
+    private fun enforceSizeLimit() {
+        while (items.size > MAX_ITEMS) {
+            val oldest = accessOrder.poll() ?: break
+            items.remove(oldest)
+        }
+    }
+
+    private fun enforceQualitySizeLimit() {
+        while (qualityStreams.size > MAX_QUALITY_STREAMS) {
+            val oldest = qualityAccessOrder.poll() ?: break
+            qualityStreams.remove(oldest)
+        }
+    }
+
+    fun clear() {
+        items.clear()
+        qualityStreams.clear()
+        accessOrder.clear()
+        qualityAccessOrder.clear()
+    }
+
+    fun stats(): String = "Items: ${items.size}/${MAX_ITEMS}, Quality: ${qualityStreams.size}/${MAX_QUALITY_STREAMS}"
 }

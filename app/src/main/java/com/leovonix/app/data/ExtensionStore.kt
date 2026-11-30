@@ -18,6 +18,8 @@ class ExtensionStore(context: Context) {
 
     private var disabledIds by mutableStateOf(loadDisabled())
 
+    val pluginLoader = PluginLoader(context)
+
     val extensions: List<ExtensionInfo>
         get() = builtInExtensions.map { 
             if (it.id in disabledIds) it.copy(enabled = false) else it 

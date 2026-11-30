@@ -11,55 +11,88 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal object Network {
-    private const val USER_AGENT =
+    const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 LEOVONIX/1.0"
 
+    private const val MAX_RETRIES = 3
+    private const val BASE_DELAY_MS = 1000L
+
     val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
     suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) { getTextBlocking(url, headers) }
+        withContext(Dispatchers.IO) { getTextWithRetry(url, headers, 0) }
 
-    fun getTextBlocking(url: String, headers: Map<String, String> = emptyMap()): String {
+    private fun getTextWithRetry(url: String, headers: Map<String, String>, attempt: Int): String {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cache-Control", "no-cache")
         headers.forEach { (key, value) -> reqBuilder.header(key, value) }
 
         val call = client.newCall(reqBuilder.build())
-        call.execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} for $url")
+        return try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val code = response.code
+                    if (attempt < MAX_RETRIES && (code == 429 || code >= 500 || code == 0)) {
+                        throw IOException("HTTP $code for $url")
+                    }
+                    throw IOException("HTTP $code for $url")
+                }
+                response.body?.string().orEmpty()
             }
-            return response.body?.string().orEmpty()
+        } catch (e: Exception) {
+            if (attempt < MAX_RETRIES) {
+                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 500).toLong()
+                Thread.sleep(delay)
+                return getTextWithRetry(url, headers, attempt + 1)
+            }
+            throw e
         }
     }
 
     suspend fun postJson(url: String, jsonBody: String, headers: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
-            val mediaType = "application/json; charset=utf-8".toMediaType()
-            val body = jsonBody.toRequestBody(mediaType)
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .post(body)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "application/json")
-            headers.forEach { (key, value) -> reqBuilder.header(key, value) }
+        withContext(Dispatchers.IO) { postJsonWithRetry(url, jsonBody, headers, 0) }
 
-            val call = client.newCall(reqBuilder.build())
+    private fun postJsonWithRetry(url: String, jsonBody: String, headers: Map<String, String>, attempt: Int): String {
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        val body = jsonBody.toRequestBody(mediaType)
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(body)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json; charset=utf-8")
+        headers.forEach { (key, value) -> reqBuilder.header(key, value) }
+
+        val call = client.newCall(reqBuilder.build())
+        return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("HTTP ${response.code} for $url")
+                    val code = response.code
+                    if (attempt < MAX_RETRIES && (code == 429 || code >= 500 || code == 0)) {
+                        throw IOException("HTTP $code for $url")
+                    }
+                    throw IOException("HTTP $code for $url")
                 }
-                return@use response.body?.string().orEmpty()
+                response.body?.string().orEmpty()
             }
+        } catch (e: Exception) {
+            if (attempt < MAX_RETRIES) {
+                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 500).toLong()
+                Thread.sleep(delay)
+                return postJsonWithRetry(url, jsonBody, headers, attempt + 1)
+            }
+            throw e
         }
+    }
 }
-

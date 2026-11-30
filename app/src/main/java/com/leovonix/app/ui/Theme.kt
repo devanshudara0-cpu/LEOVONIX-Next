@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 val Midnight = Color(0xFF05060B)
 val DeepSurface = Color(0xFF0B0E1A)
 val CardSurface = Color(0xFF121629)
+val CardSurfaceElevated = Color(0xFF161B2E)
 val ElevatedSurface = Color(0xFF1A1F35)
 val NeonCyan = Color(0xFF00E5FF)
 val NeonMagenta = Color(0xFFFF2E88)

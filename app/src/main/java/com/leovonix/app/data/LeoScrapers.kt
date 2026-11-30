@@ -3,9 +3,16 @@ package com.leovonix.app.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
+import java.net.URI
 
 object HindMoviezScraper {
     var domain = "https://v5.hindmovie.im"
+
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         val searchUrl = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
@@ -36,10 +43,12 @@ object HindMoviezScraper {
             }
             if (!matches) continue
 
-            val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+            val imgRaw = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+            val img = absUrl(domain, imgRaw)
+            val fullLink = if (link.startsWith("http")) link else absUrl(domain, link)
             val isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true) || link.contains("season", true)
             list += Media(
-                id = "hindmoviez:${link.hashCode()}",
+                id = "hindmoviez:${fullLink.hashCode()}",
                 title = cleanText(titleMatch, 140),
                 year = parseYear(titleMatch),
                 rating = 8.0,
@@ -51,7 +60,7 @@ object HindMoviezScraper {
                 videoUrl = "",
                 source = "HindMoviez",
                 providerId = "hindmoviez",
-                providerItemId = link,
+                providerItemId = fullLink,
                 isSeries = isSeries
             )
         }
@@ -295,6 +304,12 @@ object HindMoviezScraper {
 object HDHub4uScraper {
     var domain = "https://hdhub4u.hot"
 
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
+
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         val searchUrl = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
         val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }.getOrNull() ?: return@withContext emptyList()
@@ -320,8 +335,9 @@ object HDHub4uScraper {
             }
             if (!matches) continue
 
-            val img = Regex("""src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
-            val fullLink = if (linkMatch.startsWith("http")) linkMatch else domain + linkMatch
+            val imgRaw = Regex("""src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+            val img = absUrl(domain, imgRaw)
+            val fullLink = if (linkMatch.startsWith("http")) linkMatch else absUrl(domain, linkMatch)
             list += Media(
                 id = "hdhub4u:${fullLink.hashCode()}",
                 title = cleanText(label.substringBefore("|").substringBefore("[").trim(), 140),
@@ -450,6 +466,12 @@ object YouTubeScraper {
 object VegaMoviesScraper {
     var domain = "https://vegamovies.fail"
 
+    private fun absUrl(base: String, url: String): String {
+        if (url.isBlank()) return url
+        if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+        return runCatching { URI(base).resolve(url).toString() }.getOrDefault(url)
+    }
+
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
@@ -478,9 +500,11 @@ object VegaMoviesScraper {
                 }
                 if (!matches) continue
 
-                val img = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                val imgRaw = Regex("""<img[^>]+src="([^"]+)"""").find(content)?.groupValues?.get(1).orEmpty()
+                val img = absUrl(domain, imgRaw)
+                val fullLink = if (link.startsWith("http")) link else absUrl(domain, link)
                 list += Media(
-                    id = "vegamovies:${link.hashCode()}",
+                    id = "vegamovies:${fullLink.hashCode()}",
                     title = cleanText(titleMatch, 140),
                     year = parseYear(titleMatch),
                     rating = 8.3,
@@ -492,7 +516,7 @@ object VegaMoviesScraper {
                     videoUrl = "",
                     source = "VegaMovies",
                     providerId = "vegamovies",
-                    providerItemId = link,
+                    providerItemId = fullLink,
                     isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true)
                 )
             }

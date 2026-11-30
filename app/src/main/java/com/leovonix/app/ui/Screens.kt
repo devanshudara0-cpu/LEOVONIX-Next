@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
@@ -103,6 +104,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.material3.LinearProgressIndicator
 import coil3.compose.AsyncImage
@@ -449,10 +451,15 @@ private fun SearchScreen(
         delay(350)
         remoteLoading = true
         remoteError = null
-        val outcome = runCatching { catalog.search(trimmed) }
-        remoteLoading = false
-        remoteResults = outcome.getOrDefault(emptyList()).filter {
-            !it.posterUrl.contains("picsum.photos")
+        try {
+            val outcome = withTimeoutOrNull(5000) { catalog.search(trimmed) }
+            remoteResults = outcome?.filter { !it.posterUrl.contains("picsum.photos") }
+                ?: emptyList()
+        } catch (e: Exception) {
+            remoteError = "Search failed: ${e.message}"
+            Log.e("LEOVONIX_SearchScreen", "Search error: ${e.message}", e)
+        } finally {
+            remoteLoading = false
         }
     }
 
@@ -522,7 +529,7 @@ private fun SearchScreen(
                 }
             } else if (remoteError != null && query.length >= 2) {
                 Text(
-                    text = "Search failed. Check network.",
+                    text = remoteError!!,
                     color = NeonMagenta,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
@@ -1784,6 +1791,7 @@ private fun ExtensionDetailScreen(
     var searchQuery by rememberSaveable(extension.id) { mutableStateOf("") }
     var searchResults by remember(extension.id) { mutableStateOf<List<Media>>(emptyList()) }
     var searchLoading by remember(extension.id) { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(searchQuery, extension.id) {
         val trimmed = searchQuery.trim()
@@ -1794,11 +1802,18 @@ private fun ExtensionDetailScreen(
         }
         delay(350)
         searchLoading = true
-        val results = withTimeoutOrNull(5000) {
-            runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
-        } ?: emptyList()
-        searchLoading = false
-        searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
+        searchError = null
+        try {
+            val results = withTimeoutOrNull(5000) {
+                runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
+        } catch (e: Exception) {
+            searchError = "Search failed: ${e.message}"
+            Log.e("LEOVONIX_ExtDetail", "Search error for ${extension.id}: ${e.message}", e)
+        } finally {
+            searchLoading = false
+        }
     }
 
     val quickTerms = remember {
@@ -1922,6 +1937,22 @@ private fun ExtensionDetailScreen(
                         CircularProgressIndicator(color = accent)
                         Spacer(Modifier.height(12.dp))
                         Text("Searching ${extension.name}…", color = TextSecondary)
+                    }
+                }
+
+                searchError != null -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.Error, contentDescription = null, tint = NeonMagenta, modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text("Search Error", color = NeonMagenta, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text(searchError!!, color = TextSecondary, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                     }
                 }
 

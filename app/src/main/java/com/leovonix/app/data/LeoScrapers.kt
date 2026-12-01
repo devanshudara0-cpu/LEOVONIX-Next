@@ -1292,5 +1292,3 @@ object MoviesmodScraper {
     }
 }
 
-object MoviesDriveScraper {
-

@@ -425,6 +425,7 @@ private fun SearchScreen(
     var remoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
     var sourceStatus by remember { mutableStateOf<String?>(null) }
+    var streamComplete by remember { mutableStateOf(false) }
     val filters = remember {
         listOf("All", "Movies", "Web Series", "Anime", "4K Movies", "Bollywood & Hindi", "Global")
     }
@@ -466,9 +467,12 @@ LaunchedEffect(query) {
             remoteResults = cached
             remoteLoading = false
             remoteError = null
+            streamComplete = true
         } else {
+            remoteResults = emptyList()
             remoteLoading = true
             remoteError = null
+            streamComplete = false
         }
 
         // Cancel previous search if still running
@@ -476,16 +480,23 @@ LaunchedEffect(query) {
 
         currentSearchJob = searchScope.launch {
             try {
-                val outcome = catalog.search(trimmed)
-                val filtered = outcome.filter { !it.posterUrl.contains("picsum.photos") }
-
-                // Update UI state on main dispatcher
+                val flow = catalog.searchStream(trimmed)
+                var collected = mutableListOf<Media>()
+                flow.collect { media ->
+                    if (!media.posterUrl.contains("picsum.photos")) {
+                        collected.add(media)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            remoteResults = collected.toList()
+                            remoteLoading = false
+                            remoteError = null
+                            SearchCache.set(trimmed, collected.toList())
+                            sourceStatus = null
+                        }
+                    }
+                }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    remoteResults = filtered
-                    remoteLoading = false
-                    remoteError = null
-                    SearchCache.set(trimmed, filtered)
-                    sourceStatus = if (filtered.isEmpty()) {
+                    streamComplete = true
+                    sourceStatus = if (collected.isEmpty()) {
                         "0 results — sources queried: ${catalog.activeExtensionCount}, returned 0 items"
                     } else null
                 }
@@ -493,6 +504,7 @@ LaunchedEffect(query) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     remoteError = "Search failed: ${e.message}"
                     remoteLoading = false
+                    streamComplete = true
                 }
             }
         }
@@ -545,6 +557,16 @@ LaunchedEffect(query) {
                 }
             }
             Spacer(Modifier.height(8.dp))
+            if (remoteLoading) {
+                LinearProgressIndicator(
+                    progress = { if (streamComplete) 1f else 0.35f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 2.dp),
+                    color = NeonCyan,
+                    trackColor = Color.White.copy(alpha = 0.12f)
+                )
+            }
             if (remoteLoading) {
                 Row(
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 6.dp),

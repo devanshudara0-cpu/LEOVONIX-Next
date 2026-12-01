@@ -599,7 +599,7 @@ class CatalogRepository(
             .trim()
 
         // Provider IDs that have resolveStream implementations we can call directly
-        val resolvableProviders = listOf(
+        val resolvableProviders: List<Pair<String, suspend (String) -> String?>> = listOf(
             "hindmoviez" to { link: String -> HindMoviezScraper.resolveStream(link, qualityKey) },
             "hdhub4u" to { link: String -> HDHub4uScraper.resolveStream(link, qualityKey) },
             "vegamovies" to { link: String -> VegaMoviesScraper.resolveStream(link, qualityKey) },
@@ -614,12 +614,12 @@ class CatalogRepository(
 
             val link = targetLink ?: runCatching {
                 when (pid) {
-                    "hindmoviez" -> HindMoviezScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                    "hdhub4u" -> HDHub4uScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                    "vegamovies" -> VegaMoviesScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                    "bollyflix" -> BollyflixScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                    "moviesmod" -> MoviesmodScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                    "moviesdrive" -> MoviesDriveScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "hindmoviez" -> HindMoviezScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
+                    "hdhub4u" -> HDHub4uScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
+                    "vegamovies" -> VegaMoviesScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
+                    "bollyflix" -> BollyflixScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
+                    "moviesmod" -> MoviesmodScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
+                    "moviesdrive" -> MoviesDriveScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
                     else -> null
                 }
             }.getOrNull() ?: ""
@@ -656,7 +656,7 @@ class CatalogRepository(
                 MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
             }
 
-        null
+        return null
     }
 
     private fun expandQuery(raw: String): List<String> {

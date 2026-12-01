@@ -463,24 +463,8 @@ class CatalogRepository(
                     } else emptyList()
                 } else emptyList()
             }
-            "vegamovies" -> {
-                if (!media.providerItemId.isNullOrBlank()) {
-                    val seasons = HindMoviezScraper.loadEpisodes(media.providerItemId)
-                    if (seasons.isNotEmpty()) {
-                        MediaRegistry.updateSeasons(media.id, seasons)
-                        seasons
-                    } else emptyList()
-                } else emptyList()
-            }
-            "hdhub4u" -> {
-                if (!media.providerItemId.isNullOrBlank()) {
-                    val seasons = HindMoviezScraper.loadEpisodes(media.providerItemId)
-                    if (seasons.isNotEmpty()) {
-                        MediaRegistry.updateSeasons(media.id, seasons)
-                        seasons
-                    } else emptyList()
-                } else emptyList()
-            }
+            "vegamovies" -> emptyList()
+            "hdhub4u" -> emptyList()
             else -> emptyList()
         }
     }
@@ -614,73 +598,52 @@ class CatalogRepository(
             .replace(Regex("""\b(19\d\d|20\d\d)\b"""), "")
             .trim()
 
-        // Build a mapping of provider ID -> resolver function
-        val resolvers = mutableMapOf<String, suspend () -> String?>()
+        // Provider IDs that have resolveStream implementations we can call directly
+        val resolvableProviders = listOf(
+            "hindmoviez" to { link: String -> HindMoviezScraper.resolveStream(link, qualityKey) },
+            "hdhub4u" to { link: String -> HDHub4uScraper.resolveStream(link, qualityKey) },
+            "vegamovies" to { link: String -> VegaMoviesScraper.resolveStream(link, qualityKey) },
+            "bollyflix" to { link: String -> BollyflixScraper.resolveStream(link, qualityKey) },
+            "moviesmod" to { link: String -> MoviesmodScraper.resolveStream(link, qualityKey) },
+            "moviesdrive" to { link: String -> MoviesDriveScraper.resolveStream(link, qualityKey) }
+        )
 
-        for (pid in enabledIds) {
-            val idLower = pid.lowercase()
-            when (idLower) {
-                "hindmoviez" -> resolvers[pid] = {
-                    HindMoviezScraper.resolveStream(targetLink ?: HindMoviezScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
+        for ((pid, resolver) in resolvableProviders) {
+            if (pid == media.providerId) continue
+            if (!enabledIds.contains(pid)) continue
+
+            val link = targetLink ?: runCatching {
+                when (pid) {
+                    "hindmoviez" -> HindMoviezScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "hdhub4u" -> HDHub4uScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "vegamovies" -> VegaMoviesScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "bollyflix" -> BollyflixScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "moviesmod" -> MoviesmodScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    "moviesdrive" -> MoviesDriveScraper.search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
+                    else -> null
                 }
-                "hdhub4u" -> resolvers[pid] = {
-                    HDHub4uScraper.resolveStream(targetLink ?: HDHub4uScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
+            }.getOrNull() ?: ""
+
+            if (link.isNotBlank()) {
+                resolver(link)?.let { url ->
+                    if (url != null && url.isNotBlank()) {
+                        MediaRegistry.updateVideoUrl(media.id, url)
+                        MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
+                        return url
+                    }
                 }
-                "vegamovies" -> resolvers[pid] = {
-                    VegaMoviesScraper.resolveStream(targetLink ?: VegaMoviesScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
-                }
-                "bollyflix" -> resolvers[pid] = {
-                    BollyflixScraper.resolveStream(targetLink ?: BollyflixScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
-                }
-                "moviesmod" -> resolvers[pid] = {
-                    MoviesmodScraper.resolveStream(targetLink ?: MoviesmodScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
-                }
-                "moviesdrive" -> resolvers[pid] = {
-                    MoviesDriveScraper.resolveStream(targetLink ?: MoviesDriveScraper
-                        .search(cleanTitle).firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId ?: "", qualityKey)
-                }
-                "netflixmirror" -> resolvers[pid] = {
-                    // NetflixMirror .cs3 plugin resolution via plugin.getStreams; if not available, HindMoviez fallback
-                    val pid2 = pid.lowercase()
-                    if (pid2 == "netflixmirror") {
-                        // Try HindMoviez fallback
-                        HindMoviezScraper.resolveStream(
-                            HindMoviezScraper.search(cleanTitle)
-                                .firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                                ?: "", qualityKey)
-                    } else null
-                }
-                "hianime" -> resolvers[pid] = {
-                    // HiAnime: try HindMoviez fallback (as proxy for anime title search)
-                    HindMoviezScraper.resolveStream(
-                        HindMoviezScraper.search(cleanTitle)
-                            .firstOrNull { it.providerItemId.isNotBlank() }?.providerItemId
-                            ?: "", qualityKey)
-                }
-                "youtube" -> resolvers[pid] = {
-                    // YouTube: videoUrl already set during search; for Auto quality it's returned directly
-                    // For non-Auto, try to get a direct stream or fall back
-                    media.videoUrl?.takeIf { it.startsWith("https://www.youtube.com/watch") }?.takeIf { _ != null } ?: null
-                }
-                else -> resolvers[pid] = null
             }
         }
 
-        // Try each enabled provider in order, skipping the current one
-        for (pid in enabledIds) {
-            if (pid == media.providerId) continue
-            resolvers[pid]?.invoke()?.let { url ->
-                if (url != null && url.isNotBlank()) {
+        // Final fallback: Cinemeta metadata if available
+        if (media.providerId != "cinemeta") {
+            media.providerItemId?.let { id ->
+                val cinemetaMeta = cinemetaProvider.getMovieMeta(id) ?: cinemetaProvider.getSeriesMeta(id)
+                cinemetaMeta?.videoUrl?.also { url ->
                     MediaRegistry.updateVideoUrl(media.id, url)
                     MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                    return url
-                }
-            }
+                } ?: null
+            }?.let { return it }
         }
 
         // Final fallback: HindMoviez search on clean title

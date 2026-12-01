@@ -1132,7 +1132,7 @@ object MoviesDriveScraper {
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val url = "$domain/search.html?q=${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
             val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
             val list = mutableListOf<Media>()
@@ -1217,7 +1217,7 @@ object MoviesmodScraper {
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
+            val url = "$domain/search/${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
             val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
             val list = mutableListOf<Media>()

@@ -1,10 +1,18 @@
 package com.leovonix.app.data
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.net.URI
 
+
+private const val SCRAPER_TAG = "LEOVONIX_Scraper"
+
+/** Diagnostic log for scraper failures: HTTP status (from Network's exception message) or selector misses. */
+internal fun scraperLog(provider: String, stage: String, message: String) {
+    Log.d(SCRAPER_TAG, "[$provider] $stage: $message")
+}
 
 /** Matches hubcloud / vcloud / hubdrive host links on a download page (host-anchored, not a loose substring). */
 private val HUB_LINK_REGEX = Regex("""https?://(?:[a-z0-9-]+\.)*(?:hubcloud|vcloud|hubdrive)\.[a-z]+/(?:drive|file|packs)/[a-zA-Z0-9]+""")
@@ -21,8 +29,11 @@ object HindMoviezScraper {
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         val searchUrl = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
-        val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }.getOrNull() ?: return@withContext emptyList()
-        val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+        val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }
+            .onFailure { scraperLog("hindmoviez", "search", "request failed for '$query': ${it.message}") }
+            .getOrNull() ?: return@withContext emptyList()
+        val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html).toList()
+        if (articles.isEmpty()) scraperLog("hindmoviez", "search", "selector matched 0 items for '$query' (html ${html.length} chars) at $searchUrl")
         val list = mutableListOf<Media>()
         val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -69,6 +80,7 @@ object HindMoviezScraper {
                 isSeries = isSeries
             )
         }
+        if (list.isEmpty() && articles.isNotEmpty()) scraperLog("hindmoviez", "search", "${articles.size} items, 0 passed the title filter for '$query'")
         list
     }
 
@@ -318,8 +330,11 @@ object HDHub4uScraper {
 
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         val searchUrl = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
-        val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }.getOrNull() ?: return@withContext emptyList()
-        val figures = Regex("""<figure[\s\S]*?</figure>""").findAll(html)
+        val html = runCatching { Network.getText(searchUrl, mapOf("Referer" to domain)) }
+            .onFailure { scraperLog("hdhub4u", "search", "request failed for '$query': ${it.message}") }
+            .getOrNull() ?: return@withContext emptyList()
+        val figures = Regex("""<figure[\s\S]*?</figure>""").findAll(html).toList()
+        if (figures.isEmpty()) scraperLog("hdhub4u", "search", "selector matched 0 items for '$query' (html ${html.length} chars) at $searchUrl")
         val list = mutableListOf<Media>()
         val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -360,6 +375,7 @@ object HDHub4uScraper {
                 providerItemId = fullLink
             )
         }
+        if (list.isEmpty() && figures.isNotEmpty()) scraperLog("hdhub4u", "search", "${figures.size} items, 0 passed the title filter for '$query'")
         list
     }
 
@@ -399,10 +415,14 @@ object HDHub4uScraper {
                 }
             }
 
-            if (chosenUrl == null) return@runCatching null
+            if (chosenUrl == null) {
+                scraperLog("hdhub4u", "resolve", "no hubdrive/hubcloud link on $pageUrl (html ${postHtml.length} chars)")
+                return@runCatching null
+            }
 
             resolveCloudLink(chosenUrl, "https://hubdrive.blog/")
-        }.getOrNull()
+        }.onFailure { scraperLog("hdhub4u", "resolve", "failed for $pageUrl: ${it.message}") }
+            .getOrNull()
     }
 
     /**
@@ -415,7 +435,10 @@ object HDHub4uScraper {
             val cloudHtml = Network.getText(cloudUrl, mapOf("Referer" to referer))
             val gamerUrl = Regex("""https?://gamerxyt\.com/hubcloud\.php\?[^"'\s<>]+""").find(cloudHtml)?.value
                 ?.replace("&amp;", "&")
-                ?: return@runCatching null
+                ?: run {
+                    scraperLog("hdhub4u", "cloud", "no gamerxyt link on $cloudUrl (html ${cloudHtml.length} chars)")
+                    return@runCatching null
+                }
 
             val gamerHtml = Network.getText(gamerUrl, mapOf("Referer" to cloudUrl))
 
@@ -430,8 +453,10 @@ object HDHub4uScraper {
             }
 
             val genericVideo = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv)[^"'\s<>]*""").find(gamerHtml)?.value
+            if (genericVideo == null) scraperLog("hdhub4u", "cloud", "no r2/pixeldrain/mp4/mkv link on $gamerUrl")
             genericVideo?.replace("&amp;", "&")
-        }.getOrNull()
+        }.onFailure { scraperLog("hdhub4u", "cloud", "failed for $cloudUrl: ${it.message}") }
+            .getOrNull()
     }
 }
 
@@ -495,7 +520,8 @@ object VegaMoviesScraper {
         runCatching {
             val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
-            val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val articles = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html).toList()
+            if (articles.isEmpty()) scraperLog("vegamovies", "search", "selector <article> matched 0 items for '$query' (html ${html.length} chars) at $url")
             val list = mutableListOf<Media>()
             val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -539,8 +565,10 @@ object VegaMoviesScraper {
                     isSeries = titleMatch.contains("Season", true) || titleMatch.contains("Series", true)
                 )
             }
+            if (list.isEmpty()) scraperLog("vegamovies", "search", "0 results passed the title filter for '$query'")
             list
-        }.getOrDefault(emptyList())
+        }.onFailure { scraperLog("vegamovies", "search", "request failed for '$query': ${it.message}") }
+            .getOrDefault(emptyList())
     }
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
@@ -551,8 +579,10 @@ object VegaMoviesScraper {
             if (vcloud != null) {
                 return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
             }
+            scraperLog("vegamovies", "resolve", "no hubcloud/vcloud/hubdrive/direct link found on $pageUrl (html ${html.length} chars)")
             null
-        }.getOrNull()
+        }.onFailure { scraperLog("vegamovies", "resolve", "failed for $pageUrl: ${it.message}") }
+            .getOrNull()
     }
 }
 
@@ -1062,7 +1092,8 @@ object BollyflixScraper {
         runCatching {
             val url = "$domain/?s=${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
-            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html).toList()
+            if (items.isEmpty()) scraperLog("bollyflix", "search", "selector <article> matched 0 items for '$query' (html ${html.length} chars) at $url")
             val list = mutableListOf<Media>()
             val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -1107,8 +1138,10 @@ object BollyflixScraper {
                     isSeries = isSeries
                 )
             }
+            if (list.isEmpty()) scraperLog("bollyflix", "search", "0 results passed the title filter for '$query'")
             list
-        }.getOrDefault(emptyList())
+        }.onFailure { scraperLog("bollyflix", "search", "request failed for '$query': ${it.message}") }
+            .getOrDefault(emptyList())
     }
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
@@ -1133,8 +1166,10 @@ object BollyflixScraper {
                 val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
                 if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
+            scraperLog("bollyflix", "resolve", "no hubcloud/vcloud/hubdrive/direct link found on $pageUrl (html ${html.length} chars)")
             null
-        }.getOrNull()
+        }.onFailure { scraperLog("bollyflix", "resolve", "failed for $pageUrl: ${it.message}") }
+            .getOrNull()
     }
 }
 
@@ -1152,7 +1187,8 @@ object MoviesDriveScraper {
         runCatching {
             val url = "$domain/search.html?q=${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
-            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html).toList()
+            if (items.isEmpty()) scraperLog("moviesdrive", "search", "selector <article> matched 0 items for '$query' (html ${html.length} chars) at $url")
             val list = mutableListOf<Media>()
             val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -1197,8 +1233,10 @@ object MoviesDriveScraper {
                     isSeries = isSeries
                 )
             }
+            if (list.isEmpty()) scraperLog("moviesdrive", "search", "0 results passed the title filter for '$query'")
             list
-        }.getOrDefault(emptyList())
+        }.onFailure { scraperLog("moviesdrive", "search", "request failed for '$query': ${it.message}") }
+            .getOrDefault(emptyList())
     }
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
@@ -1222,8 +1260,10 @@ object MoviesDriveScraper {
                 val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
                 if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
+            scraperLog("moviesdrive", "resolve", "no hubcloud/vcloud/hubdrive/direct link found on $pageUrl (html ${html.length} chars)")
             null
-        }.getOrNull()
+        }.onFailure { scraperLog("moviesdrive", "resolve", "failed for $pageUrl: ${it.message}") }
+            .getOrNull()
     }
 }
 
@@ -1241,7 +1281,8 @@ object MoviesmodScraper {
         runCatching {
             val url = "$domain/search/${URLEncoder.encode(query, "UTF-8")}"
             val html = Network.getText(url, mapOf("Referer" to domain))
-            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html)
+            val items = Regex("""<article[^>]*>[\s\S]*?</article>""").findAll(html).toList()
+            if (items.isEmpty()) scraperLog("moviesmod", "search", "selector <article> matched 0 items for '$query' (html ${html.length} chars) at $url")
             val list = mutableListOf<Media>()
             val tokens = query.lowercase().split(Regex("[^a-z0-9]+")).map { it.trim() }.filter { it.length >= 3 }
 
@@ -1286,8 +1327,10 @@ object MoviesmodScraper {
                     isSeries = isSeries
                 )
             }
+            if (list.isEmpty()) scraperLog("moviesmod", "search", "0 results passed the title filter for '$query'")
             list
-        }.getOrDefault(emptyList())
+        }.onFailure { scraperLog("moviesmod", "search", "request failed for '$query': ${it.message}") }
+            .getOrDefault(emptyList())
     }
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
@@ -1311,8 +1354,10 @@ object MoviesmodScraper {
                 val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
                 if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
+            scraperLog("moviesmod", "resolve", "no hubcloud/vcloud/hubdrive/direct link found on $pageUrl (html ${html.length} chars)")
             null
-        }.getOrNull()
+        }.onFailure { scraperLog("moviesmod", "resolve", "failed for $pageUrl: ${it.message}") }
+            .getOrNull()
     }
 }
 

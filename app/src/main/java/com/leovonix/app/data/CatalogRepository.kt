@@ -5,11 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -250,34 +249,18 @@ class CatalogRepository(
         val queries = expandQuery(trimmed)
 
         // 1. Cinemeta search (primary, fast) - runs in parallel
-        val cinemetaDeferred = queries.map { q ->
-            async {
-                try {
-                    cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
-                } catch (e: Exception) {
-                    Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
-                    emptyList<Media>()
-                }
-            }
-        }
+        val cinemetaDeferred = queries.map { q -> async { searchCinemetaSafe(q) } }
 
         // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait), only enabled ones
         val enabledIds = store.remoteExtensions.map { it.id }.toSet()
         val builtInDeferred = async { runBuiltInScrapers(normalizedQuery, enabledIds) }
 
-        // 3. Primary extensions search with timeout (all enabled primary providers)
-        val primaryExtensions = store.remoteExtensions
-            .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && isPrimarySearchExtension(it.id) }
-
-        val primaryResults = supervisorScope {
-            primaryExtensions.map { ext -> async {
-                runCatching {
-                    withTimeoutOrNull(6000) {
-                        searchExtension(ext, normalizedQuery)
-                    } ?: fallbackScraperSearch(ext.id, normalizedQuery)
-                }.getOrDefault(emptyList())
-            } }.awaitAll().flatten()
-        }
+        // 3. Every enabled extension in parallel, each hard-bounded so a slow/blocked one can't stall the rest
+        val primaryResults = store.remoteExtensions
+            .filter { it.enabled }
+            .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
+            .awaitAll()
+            .flatten()
 
         // Wait for all parallel searches
         val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
@@ -291,7 +274,8 @@ class CatalogRepository(
         val workingSet = all
 
         val deduplicated = workingSet
-            .groupBy { it.title.lowercase().replace(Regex("""\b(19\d\d|20\d\d)\b"""), "").replace(Regex("[^a-z0-9]"), "").trim() }
+            // Group on the cleaned title so "Download Loki (Season 1 - 2) Dual Audio…" merges with "Loki"
+            .groupBy { titleKey(cleanSearchTitle(it.title)).ifEmpty { it.id } }
             .mapValues { (_, group) ->
                 group.maxByOrNull {
                     (if (it.videoUrl.isNotBlank()) 30 else 0) +
@@ -337,81 +321,78 @@ class CatalogRepository(
         sorted
     }
 
-    /** Returns a streaming Flow that emits results progressively as they arrive from fast providers */
-    suspend fun searchStream(query: String): kotlinx.coroutines.flow.SharedFlow<Media> = withContext(Dispatchers.IO) {
-        kotlinx.coroutines.flow.channelFlow {
-            val trimmed = query.trim()
-            if (trimmed.isBlank()) {
-                demoCatalog.forEach { send(it) }
-                return@channelFlow
-            }
-            if (trimmed.length < 2) return@channelFlow
-
-            val normalizedQuery = normalizeQuery(trimmed)
-            val queries = expandQuery(normalizedQuery)
-
-            // Cinemeta search (primary, fast)
-            coroutineScope {
-                val cinemetaDeferred = queries.map { q ->
-                    async {
-                        try {
-                            cinemetaProvider.searchMovies(q) + cinemetaProvider.searchSeries(q)
-                        } catch (e: Exception) {
-                            Log.w("LEOVONIX_Search", "Cinemeta search failed for '$q': ${e.message}")
-                            emptyList<Media>()
-                        }
-                    }
-                }
-                val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
-                MediaRegistry.register(cinemetaResults)
-                cinemetaResults.forEach { send(it) }
-            }
-
-            // Primary extensions search (all enabled primary providers)
-            supervisorScope {
-                val primaryExtensions = store.remoteExtensions
-                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && isPrimarySearchExtension(it.id) }
-
-                val deferred = primaryExtensions.map { extension -> async {
-                    val results = runCatching {
-                        withTimeoutOrNull(6000) {
-                            searchExtension(extension, normalizedQuery)
-                        } ?: try {
-                            fallbackScraperSearch(extension.id, normalizedQuery)
-                        } catch (e: Exception) {
-                            Log.w("LEOVONIX_Search", "Fallback scraper failed for ${extension.id}: ${e.message}")
-                            emptyList()
-                        }
-                    }.getOrDefault(emptyList())
-                    MediaRegistry.register(results)
-                    results.forEach { send(it) }
-                } }
-                deferred.awaitAll()
-            }
-
-            // Remaining extensions (non-primary) - optional, slower
-            supervisorScope {
-                val remainingExtensions = store.remoteExtensions
-                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && !isPrimarySearchExtension(it.id) }
-
-                val deferred = remainingExtensions.map { extension -> async {
-                    val results = runCatching {
-                        withTimeoutOrNull(6000) {
-                            searchExtension(extension, normalizedQuery)
-                        } ?: emptyList()
-                    }.getOrDefault(emptyList())
-                    MediaRegistry.register(results)
-                    results.forEach { send(it) }
-                } }
-                deferred.awaitAll()
-            }
+    /**
+     * Streams results progressively. Cinemeta and every enabled extension run as independent
+     * children of one channelFlow: each emits the moment it finishes, each is hard-bounded by a
+     * timeout, and none waits on another — a slow or blocked provider can't delay or hide the rest.
+     * The flow completes once every source has finished (or timed out).
+     */
+    fun searchStream(query: String): Flow<Media> = channelFlow {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            demoCatalog.forEach { send(it) }
+            return@channelFlow
         }
-        .distinctUntilChanged { a, b -> a.id == b.id }
-        .shareIn(
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO),
-            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(),
-            replay = 1
-        ) as kotlinx.coroutines.flow.SharedFlow<Media>
+        if (trimmed.length < 2) return@channelFlow
+
+        val normalizedQuery = normalizeQuery(trimmed)
+        val queries = expandQuery(normalizedQuery)
+        val seenIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        suspend fun emitFresh(results: List<Media>) {
+            val fresh = results.filter { seenIds.add(it.id) }
+            if (fresh.isEmpty()) return
+            MediaRegistry.register(fresh)
+            fresh.forEach { send(it) }
+        }
+
+        queries.forEach { q -> launch { emitFresh(searchCinemetaSafe(q)) } }
+
+        // Primary providers are launched first only so they get scheduled first; all run concurrently.
+        store.remoteExtensions
+            .filter { it.enabled }
+            .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
+            .forEach { ext -> launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) } }
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun searchCinemetaSafe(query: String): List<Media> = try {
+        withTimeoutOrNull(CINEMETA_TIMEOUT_MS) {
+            supervisorScope {
+                val movies = async { runCatching { cinemetaProvider.searchMovies(query) }.getOrDefault(emptyList()) }
+                val series = async { runCatching { cinemetaProvider.searchSeries(query) }.getOrDefault(emptyList()) }
+                movies.await() + series.await()
+            }
+        } ?: emptyList<Media>().also { Log.d(SEARCH_TAG, "cinemeta: timed out after ${CINEMETA_TIMEOUT_MS}ms for '$query'") }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.d(SEARCH_TAG, "cinemeta: failed for '$query': ${e.message}")
+        emptyList()
+    }
+
+    /**
+     * One extension, hard-bounded. Plugin search already falls back to the built-in scraper when it
+     * returns nothing; if the plugin itself hangs (e.g. first-time download), the scraper gets its own
+     * bounded attempt so the provider still contributes results.
+     */
+    private suspend fun searchExtensionSafe(ext: ExtensionInfo, query: String): List<Media> {
+        val started = System.currentTimeMillis()
+        val results = try {
+            withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) { searchExtension(ext, query) }
+                ?: run {
+                    Log.d(SEARCH_TAG, "${ext.id}: primary search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms, trying scraper fallback")
+                    if (ext.kind == ExtensionKind.PLUGIN_CS3) {
+                        withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) { fallbackScraperSearch(ext.id, query) }.orEmpty()
+                    } else emptyList()
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(SEARCH_TAG, "${ext.id}: search failed: ${e.message}")
+            emptyList()
+        }
+        Log.d(SEARCH_TAG, "${ext.id}: ${results.size} results in ${System.currentTimeMillis() - started}ms")
+        return results
     }
 
     // Missing methods for DetailScreen
@@ -660,16 +641,30 @@ class CatalogRepository(
         .replace(YEAR_REGEX, "")
         .replace(Regex("[^a-z0-9]"), "")
 
-    /** Human-readable search query: strips years, brackets, season/episode markers and subtitle parts. */
-    private fun cleanSearchTitle(raw: String): String = raw
-        .replace(Regex("""\(.*?\)|\[.*?]"""), " ")
-        .substringBefore(":")
-        .substringBefore(" - ")
-        .substringBefore("|")
-        .replace(Regex("""(?i)\b(season|episode|s\d{1,2}e\d{1,3}|s\d{1,2})\b.*$"""), "")
-        .replace(YEAR_REGEX, " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    /**
+     * Turns a scraped release title into a clean search query, e.g.
+     * "Download Loki (Season 1 - 2) Dual Audio {Hindi-English} Disney+ WEB-DL 480p 720p 1080p" -> "Loki".
+     * Strips a leading "Download/Watch", every (…)/[…]/{…} group, and cuts at the first
+     * season/quality/audio/source/year token after the first word.
+     */
+    private fun cleanSearchTitle(raw: String): String {
+        var s = raw
+            .replace("&amp;", "&").replace("&#8211;", "-").replace("&#8217;", "'")
+            .replace(LEADING_NOISE_REGEX, "")
+            .replace(BRACKETED_REGEX, " ")
+        // Scene-style names with no spaces: "Loki.S01.1080p.WEB-DL" -> "Loki S01 1080p WEB-DL"
+        if (!s.trim().contains(' ')) s = s.replace(Regex("[._]+"), " ")
+        s = s.substringBefore(":").substringBefore(" | ").substringBefore("|").substringBefore(" – ").substringBefore(" - ")
+
+        val tokens = s.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val kept = mutableListOf<String>()
+        for ((index, token) in tokens.withIndex()) {
+            val bare = token.trim(',', ';', '.', '!', '-', '–')
+            if (index > 0 && (STOP_TOKEN_REGEX.matches(bare) || YEAR_REGEX.matches(bare))) break
+            kept += token
+        }
+        return kept.joinToString(" ").trim(' ', '-', '–', ',', '.').ifBlank { tokens.firstOrNull().orEmpty() }
+    }
 
     private suspend fun cinemetaStream(imdbId: String?): String? {
         if (imdbId.isNullOrBlank()) return null
@@ -757,6 +752,22 @@ class CatalogRepository(
     companion object {
         private val YEAR_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
+
+        private const val SEARCH_TAG = "LEOVONIX_Search"
+        private const val CINEMETA_TIMEOUT_MS = 6_000L
+        private const val PROVIDER_SEARCH_TIMEOUT_MS = 7_000L
+        private const val SCRAPER_FALLBACK_TIMEOUT_MS = 6_000L
+
+        private val LEADING_NOISE_REGEX = Regex("""^\s*(?i:(?:free\s+)?download|watch(?:\s+online)?)\s+(?i:now\s+)?""")
+        private val BRACKETED_REGEX = Regex("""\([^)]*\)|\[[^\]]*]|\{[^}]*\}""")
+        private val STOP_TOKEN_REGEX = Regex(
+            """(?i)s\d{1,2}(?:e\d{1,3})?|seasons?|episodes?|ep\d*|complete|""" +
+            """\d{3,4}p|4k|uhd|hdr|10bit|x26[45]|h\.?26[45]|hevc|avc|""" +
+            """dual|multi|audio|hindi|english|tamil|telugu|org|e?subs?|msubs?|""" +
+            """web-?dl|web-?rip|hdrip|blu-?ray|brrip|dvdrip|hdtc|hdcam|camrip|pre-?dvd|""" +
+            """netflix|nf|amzn|disney\+?|hotstar|zee5|jiocinema|sonyliv|""" +
+            """dd5\.1|ddp?\d(?:\.\d)?|aac"""
+        )
 
         private fun cleanText(text: String, maxLen: Int): String = text
             .replace(Regex("\\s+"), " ")

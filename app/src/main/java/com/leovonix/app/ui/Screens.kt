@@ -641,18 +641,22 @@ LaunchedEffect(query) {
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(items, key = { it.id }) { media ->
-                                PosterCard(
-                                    media = media,
-                                    onClick = { onOpenMedia(media) },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                        // Non-lazy grid to avoid nested-lazy crash
+                        items.chunked(3).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowItems.forEach { media ->
+                                    PosterCard(
+                                        media = media,
+                                        onClick = { onOpenMedia(media) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }

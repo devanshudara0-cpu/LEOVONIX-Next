@@ -201,6 +201,17 @@ fun PlayerScreen(
             .setKeepPostFor302Redirects(true)
             .setDefaultRequestProperties(customHeaders)
     }
+    val mediaSourceFactory = remember(httpDataSourceFactory) {
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpDataSourceFactory)
+    }
+    val renderersFactory = remember {
+        androidx.media3.exoplayer.DefaultRenderersFactory(context).apply {
+            setExtensionRendererMode(
+                androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            )
+            setEnableDecoderFallback(true)
+        }
+    }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -212,13 +223,10 @@ fun PlayerScreen(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
-    val mediaSourceFactory = remember(httpDataSourceFactory) {
-        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpDataSourceFactory)
-    }
-
     val exoPlayer = remember(media.id) {
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setRenderersFactory(renderersFactory)
             .setLoadControl(loadControl)
             .build()
     }

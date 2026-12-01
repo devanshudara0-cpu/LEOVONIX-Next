@@ -518,23 +518,27 @@ fun PlayerScreen(
             }
         }
 
-        doubleTapFeedback?.let { feedback ->
-            Surface(
-                modifier = Modifier
-                    .align(if (feedback.contains("⏪")) Alignment.CenterStart else Alignment.CenterEnd)
-                    .padding(horizontal = 48.dp),
-                color = Midnight.copy(alpha = 0.85f),
-                shape = CircleShape
-            ) {
-                Text(
-                    text = feedback,
-                    color = NeonCyan,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
-                )
-            }
+        AnimatedVisibility(
+        visible = doubleTapFeedback != null,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(if (doubleTapFeedback?.contains("⏪") == true) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 32.dp, vertical = 16.dp),
+            color = Midnight.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(
+                text = doubleTapFeedback ?: "",
+                color = NeonCyan,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+            )
         }
+    }
 
         dragText?.let { text ->
             Surface(
@@ -901,7 +905,7 @@ private fun PlayerMenu(
 }
 
 private fun buildMediaItem(media: Media, url: String, subtitleLanguage: String): MediaItem {
-    val subtitles = if (media.source == "LEOVONIX Originals" && subtitleLanguage != "off") {
+    val subtitles = if (subtitleLanguage.isNotBlank() && subtitleLanguage != "off") {
         listOf(
             MediaItem.SubtitleConfiguration.Builder(
                 Uri.parse("asset:///demo_$subtitleLanguage.vtt")

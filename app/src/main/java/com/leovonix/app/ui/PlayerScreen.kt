@@ -95,12 +95,35 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import androidx.media3.exoplayer.source.ClippingMediaSource
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.leovonix.app.data.AppPreferences
 import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.Media
+import com.leovonix.app.data.MediaRegistry
+import com.leovonix.app.data.Network
+import com.leovonix.app.data.ResolvedStreams
+import com.leovonix.app.data.StreamCandidate
+import com.leovonix.app.data.StreamKind
+import com.leovonix.app.data.SubtitleCandidate
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
@@ -114,33 +137,32 @@ fun PlayerScreen(
     catalog: CatalogRepository,
     onBack: () -> Unit
 ) {
-    val isYouTube = media.source == "YouTube" || media.id.startsWith("yt:") ||
-        media.videoUrl.contains("youtube.com") || media.videoUrl.contains("youtu.be")
-    if (isYouTube) {
+    val isYouTubeSource = media.source == "YouTube" || media.id.startsWith("yt:") ||
+        media.videoUrl.contains("youtube.com", true) || media.videoUrl.contains("youtu.be", true)
+    var allowYouTubeEmbedFallback by remember(media.id) { mutableStateOf(false) }
+
+    if (isYouTubeSource && allowYouTubeEmbedFallback) {
         YouTubePlayer(media = media, onBack = onBack)
         return
     }
 
     val context = LocalContext.current
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = remember(context) { context.findActivity() }
     val window = activity?.window
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
-    // Dynamic headers based on media's provider (case-insensitive EXACT id match, host-based fallback)
-    fun getProviderHeaders(providerId: String, url: String): Map<String, String> {
-        // NOTE: no manual Accept-Encoding — setting it disables transparent gzip in HttpURLConnection,
-        // and ExoPlayer cannot decode "br"-compressed playlists.
+    // Dynamic headers based on media's provider + ExtractorLink headers
+    fun getProviderHeaders(providerId: String, candidate: StreamCandidate): Map<String, String> {
         val defaultHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+            "User-Agent" to Network.USER_AGENT,
             "Accept" to "*/*",
             "Accept-Language" to "en-US,en;q=0.9"
         )
 
-        // provider id -> origin (no trailing slash)
         val originsById = mapOf(
             "hindmoviez" to "https://v5.hindmovie.im",
             "hdhub4u" to "https://hdhub4u.hot",
@@ -161,66 +183,48 @@ fun PlayerScreen(
             "cinemeta" to "https://v3-cinemeta.strem.io"
         )
 
-        val origin = originsById.entries.firstOrNull { it.key.equals(providerId.trim(), ignoreCase = true) }?.value
-            ?: run {
-                // Unknown provider id: fall back to matching the URL's host exactly (or as a subdomain).
-                val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
-                originsById.values.firstOrNull { o ->
-                    val oHost = java.net.URI(o).host.lowercase().removePrefix("www.")
-                    host.isNotEmpty() && (host == oHost || host.endsWith(".$oHost"))
-                }
+        val fallbackOrigin = originsById.entries.firstOrNull {
+            it.key.equals(providerId.trim(), ignoreCase = true)
+        }?.value ?: run {
+            val host = runCatching { java.net.URI(candidate.url).host?.lowercase() }.getOrNull().orEmpty()
+            originsById.values.firstOrNull { o ->
+                val oHost = java.net.URI(o).host.lowercase().removePrefix("www.")
+                host.isNotEmpty() && (host == oHost || host.endsWith(".$oHost"))
             }
-            .orEmpty()
+        }.orEmpty()
 
         val headers = defaultHeaders.toMutableMap()
-        if (origin.isNotBlank()) {
-            headers["Referer"] = "$origin/"
-            headers["Origin"] = origin
+        if (candidate.referer.isNotBlank()) {
+            headers["Referer"] = candidate.referer
+            runCatching {
+                val u = java.net.URI(candidate.referer)
+                headers["Origin"] = "${u.scheme}://${u.host}"
+            }
+        } else if (fallbackOrigin.isNotBlank()) {
+            headers["Referer"] = "$fallbackOrigin/"
+            headers["Origin"] = fallbackOrigin
         }
-        val cachedHeaders = com.leovonix.app.data.MediaRegistry.getStreamHeaders(url)
+
+        val cachedHeaders = MediaRegistry.getStreamHeaders(candidate.url)
         cachedHeaders.forEach { (k, v) -> if (v.isNotBlank()) headers[k] = v }
+        candidate.headers.forEach { (k, v) -> if (v.isNotBlank()) headers[k] = v }
         return headers
     }
 
-    // Dynamic headers based on media's provider
-    val customHeaders = remember(media.providerId, media.providerItemId, media.videoUrl) {
-        getProviderHeaders(media.providerId ?: media.source, media.videoUrl.ifBlank { media.providerItemId ?: "" })
-    }
-
-    val httpDataSourceFactory = remember(customHeaders) {
-        androidx.media3.datasource.DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-            .setConnectTimeoutMs(45_000)
-            .setReadTimeoutMs(45_000)
-            .setAllowCrossProtocolRedirects(true)
-            .setKeepPostFor302Redirects(true)
-            .setDefaultRequestProperties(customHeaders)
-    }
-    val mediaSourceFactory = remember(httpDataSourceFactory) {
-        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpDataSourceFactory)
-    }
     val renderersFactory = remember {
-        androidx.media3.exoplayer.DefaultRenderersFactory(context).apply {
-            setExtensionRendererMode(
-                androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            )
+        NextRenderersFactory(context).apply {
+            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             setEnableDecoderFallback(true)
         }
     }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                30_000,
-                180_000,
-                2_000,
-                4_000
-            )
+            .setBufferDurationsMs(30_000, 180_000, 2_000, 4_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
     val exoPlayer = remember(media.id) {
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
             .setRenderersFactory(renderersFactory)
             .setLoadControl(loadControl)
             .build()
@@ -247,6 +251,9 @@ fun PlayerScreen(
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
     var audioTracks by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var qualitySwitchError by rememberSaveable { mutableStateOf<String?>(null) }
+    var resolvedStreams by remember(media.id) { mutableStateOf<ResolvedStreams?>(null) }
+    var candidateIndex by remember(media.id) { mutableIntStateOf(0) }
+    var positionRetryCount by remember(media.id) { mutableIntStateOf(0) }
 
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
@@ -273,6 +280,7 @@ fun PlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     error = null
+                    positionRetryCount = 0
                     if (!resumeApplied) {
                         resumeApplied = true
                         val total = exoPlayer.duration
@@ -308,14 +316,32 @@ fun PlayerScreen(
 
             override fun onPlayerError(playerError: PlaybackException) {
                 val lastPos = exoPlayer.currentPosition
-                if (lastPos > 1000L) {
-                    // CDN timeout or drop: seamlessly retry from current position
+                if (lastPos > 1000L && positionRetryCount < 1) {
+                    positionRetryCount++
                     exoPlayer.prepare()
                     exoPlayer.seekTo(lastPos)
                     exoPlayer.play()
                     return
                 }
-                error = "Source unavailable. ${playerError.localizedMessage ?: "The stream could not be opened."}"
+                val list = resolvedStreams?.candidates.orEmpty()
+                if (candidateIndex + 1 < list.size) {
+                    val nextIdx = candidateIndex + 1
+                    candidateIndex = nextIdx
+                    positionRetryCount = 0
+                    isBuffering = true
+                    error = null
+                    android.widget.Toast.makeText(
+                        context,
+                        "Switching to stream ${nextIdx + 1}/${list.size}…",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    return
+                }
+                if (isYouTubeSource) {
+                    allowYouTubeEmbedFallback = true
+                    return
+                }
+                error = "All ${list.size.coerceAtLeast(1)} source(s) failed: ${playerError.localizedMessage ?: "Stream unavailable."}"
                 isBuffering = false
                 resolving = false
                 controlsVisible = true
@@ -334,33 +360,131 @@ fun PlayerScreen(
         resolving = true
         error = null
         isBuffering = true
+        positionRetryCount = 0
 
-        val url = runCatching {
-            if (media.videoUrl.isNotBlank() && quality == "Auto") media.videoUrl
-            else catalog.resolve(media, preferredQuality = quality)
-        }.getOrNull()
-        if (url.isNullOrBlank()) {
+        val result = runCatching {
+            catalog.resolveStreams(media, preferredQuality = quality)
+        }.getOrElse { err ->
+            ResolvedStreams(errors = listOf(err.message ?: "Resolution failed"))
+        }
+
+        if (result.candidates.isEmpty()) {
+            if (isYouTubeSource) {
+                allowYouTubeEmbedFallback = true
+                return@LaunchedEffect
+            }
             resolving = false
             isBuffering = false
-            error = "No playable stream was returned by ${media.source}."
+            val errDetail = result.errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
+            error = if (errDetail != null) {
+                "No playable stream from ${media.source}.\n$errDetail"
+            } else {
+                "No playable stream was returned by ${media.source}."
+            }
             return@LaunchedEffect
         }
-        val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
-        if (currentUri == url) {
-            // Stream URL is unchanged (HLS variant switched via trackSelectionParameters)
-            resolving = false
-            isBuffering = false
-            return@LaunchedEffect
-        }
+
+        resolvedStreams = result
+        candidateIndex = 0
+        resolving = false
+    }
+
+    LaunchedEffect(exoPlayer, resolvedStreams, candidateIndex) {
+        val currentResolved = resolvedStreams ?: return@LaunchedEffect
+        val candidate = currentResolved.candidates.getOrNull(candidateIndex) ?: return@LaunchedEffect
+
         val currentSeek = exoPlayer.currentPosition.takeIf { it > 1000L } ?: 0L
-        httpDataSourceFactory.setDefaultRequestProperties(
-            getProviderHeaders(media.providerId ?: media.source, url)
-        )
-        exoPlayer.setMediaItem(buildMediaItem(media, url, prefs.subtitleLanguage))
+        val headers = getProviderHeaders(media.providerId ?: media.source, candidate)
+
+        val api = APIHolder.getApiFromNameNull(candidate.providerApiName ?: candidate.source)
+        val dummyLink = if (api != null && candidate.url.isNotBlank()) {
+            val csType = when (candidate.kind) {
+                StreamKind.M3U8 -> ExtractorLinkType.M3U8
+                StreamKind.DASH -> ExtractorLinkType.DASH
+                StreamKind.VIDEO -> ExtractorLinkType.VIDEO
+            }
+            runCatching {
+                newExtractorLink(candidate.source, candidate.name, candidate.url, csType) {
+                    this.referer = candidate.referer
+                    this.quality = candidate.quality
+                    this.headers = candidate.headers
+                    this.extractorData = candidate.extractorData
+                }
+            }.getOrNull()
+        } else null
+        val videoInterceptor = if (api != null && dummyLink != null) {
+            runCatching { api.getVideoInterceptor(dummyLink) }.getOrNull()
+        } else null
+
+        val okHttpFactory = OkHttpDataSource.Factory(Network.playerOkHttpClient(videoInterceptor))
+            .setUserAgent(headers["User-Agent"] ?: Network.USER_AGENT)
+            .setDefaultRequestProperties(headers)
+        val defaultMediaFactory = DefaultMediaSourceFactory(okHttpFactory)
+
+        val videoSource: MediaSource = when {
+            candidate.playlistSlices.isNotEmpty() -> {
+                val builder = ConcatenatingMediaSource2.Builder()
+                candidate.playlistSlices.forEach { (sliceUrl, durUs) ->
+                    val item = buildCandidateMediaItem(media, candidate.copy(url = sliceUrl))
+                    builder.add(ClippingMediaSource(defaultMediaFactory.createMediaSource(item), durUs))
+                }
+                builder.build()
+            }
+            candidate.drm != null -> {
+                val drm = candidate.drm
+                val item = buildCandidateMediaItem(media, candidate)
+                val drmCallback = if (!drm.key.isNullOrBlank() && !drm.kid.isNullOrBlank()) {
+                    val keyJson = "{\"keys\":[{\"kty\":\"${drm.kty ?: "oct"}\",\"k\":\"${drm.key}\",\"kid\":\"${drm.kid}\"}],\"type\":\"temporary\"}"
+                    LocalMediaDrmCallback(keyJson.toByteArray())
+                } else {
+                    HttpMediaDrmCallback(drm.licenseUrl.orEmpty(), okHttpFactory)
+                }
+                val manager = DefaultDrmSessionManager.Builder()
+                    .setPlayClearSamplesWithoutKeys(true)
+                    .setMultiSession(drm.key.isNullOrBlank())
+                    .setKeyRequestParameters(HashMap(drm.keyRequestParameters))
+                    .setUuidAndExoMediaDrmProvider(drm.uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .build(drmCallback)
+                DashMediaSource.Factory(okHttpFactory)
+                    .setDrmSessionManagerProvider { manager }
+                    .createMediaSource(item)
+            }
+            else -> defaultMediaFactory.createMediaSource(buildCandidateMediaItem(media, candidate))
+        }
+
+        val subSources = currentResolved.subtitles.mapNotNull { sub ->
+            runCatching {
+                val subFactory = if (sub.headers.isNotEmpty()) {
+                    OkHttpDataSource.Factory(Network.playerOkHttpClient())
+                        .setUserAgent(Network.USER_AGENT)
+                        .setDefaultRequestProperties(sub.headers)
+                } else okHttpFactory
+                val subConfig = buildSubtitleConfig(sub)
+                SingleSampleMediaSource.Factory(subFactory).createMediaSource(subConfig, C.TIME_UNSET)
+            }.getOrNull()
+        }
+
+        val audioSources = candidate.audioTracks.mapNotNull { audio ->
+            runCatching {
+                val audioFactory = if (audio.headers.isNotEmpty()) {
+                    OkHttpDataSource.Factory(Network.playerOkHttpClient())
+                        .setUserAgent(Network.USER_AGENT)
+                        .setDefaultRequestProperties(audio.headers)
+                } else okHttpFactory
+                DefaultMediaSourceFactory(audioFactory).createMediaSource(MediaItem.fromUri(audio.url))
+            }.getOrNull()
+        }
+
+        val mergedSource: MediaSource = if (subSources.isEmpty() && audioSources.isEmpty()) {
+            videoSource
+        } else {
+            MergingMediaSource(*(listOf(videoSource) + subSources + audioSources).toTypedArray())
+        }
+
+        exoPlayer.setMediaSource(mergedSource)
         exoPlayer.prepare()
         if (currentSeek > 0L) exoPlayer.seekTo(currentSeek)
         exoPlayer.playWhenReady = true
-        resolving = false
     }
 
     LaunchedEffect(doubleTapFeedback) {
@@ -383,6 +507,7 @@ fun PlayerScreen(
     LaunchedEffect(exoPlayer, prefs.audioLanguage, prefs.subtitleLanguage, prefs.dataSaver, quality) {
         if (exoPlayer.currentPosition > 0L) savedPosition = exoPlayer.currentPosition
         val requestedHeight = when (quality) {
+            "4K" -> 2160
             "1080p" -> 1080
             "720p" -> 720
             "480p" -> 480
@@ -667,6 +792,13 @@ fun PlayerScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
+                    val activeCandidate = resolvedStreams?.candidates?.getOrNull(candidateIndex)
+                    val subtitleLabel = buildString {
+                        append(activeCandidate?.source?.ifBlank { media.source } ?: media.source)
+                        activeCandidate?.qualityLabel?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                        val total = resolvedStreams?.candidates?.size ?: 0
+                        if (total > 1) append(" (${candidateIndex + 1}/$total)")
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp)
@@ -680,35 +812,70 @@ fun PlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = media.source,
+                            text = subtitleLabel,
                             color = Color.White.copy(alpha = 0.65f),
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    PlayerMenu(
-                        icon = Icons.Rounded.HighQuality,
-                        contentDescription = "Quality",
-                        options = listOf(
+                    val candidatesList = resolvedStreams?.candidates.orEmpty()
+                    val qualityOptions = if (candidatesList.size > 1) {
+                        candidatesList.mapIndexed { idx, c ->
+                            "cand:$idx" to "${c.name.ifBlank { c.source }}${if (c.qualityLabel.isNotBlank()) " (${c.qualityLabel})" else ""}"
+                        } + listOf(
+                            "Auto" to "Auto (Best)",
+                            "4K" to "Prefer 4K (2160p)",
+                            "1080p" to "Prefer 1080p",
+                            "720p" to "Prefer 720p",
+                            "480p" to "Prefer 480p"
+                        )
+                    } else {
+                        listOf(
                             "Auto" to "Auto (Best)",
                             "4K" to "4K UHD (2160p)",
                             "1080p" to "1080p Full HD",
                             "720p" to "720p HD",
                             "480p" to "480p SD"
-                        ),
-                        selectedValue = quality,
-                        onSelect = { q ->
-                            quality = q
-                            android.widget.Toast.makeText(context, "Quality: $q", android.widget.Toast.LENGTH_SHORT).show()
+                        )
+                    }
+                    PlayerMenu(
+                        icon = Icons.Rounded.HighQuality,
+                        contentDescription = "Quality / Server",
+                        options = qualityOptions,
+                        selectedValue = if (candidatesList.size > 1) "cand:$candidateIndex" else quality,
+                        onSelect = { selection ->
+                            if (selection.startsWith("cand:")) {
+                                val idx = selection.removePrefix("cand:").toIntOrNull() ?: 0
+                                candidateIndex = idx
+                                positionRetryCount = 0
+                                error = null
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Switching server ${idx + 1}/${candidatesList.size}",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                quality = selection
+                                android.widget.Toast.makeText(context, "Quality: $selection", android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
+                    val availableSubs = buildList {
+                        add("off" to "Off")
+                        add("en" to "English")
+                        add("hi" to "हिंदी")
+                        resolvedStreams?.subtitles.orEmpty().forEach { sub ->
+                            val code = sub.lang.take(2).lowercase().ifBlank { sub.lang }
+                            if (none { it.first.equals(code, true) && it.second.equals(sub.lang, true) }) {
+                                add(code to sub.lang)
+                            }
+                        }
+                    }.distinctBy { "${it.first}:${it.second}" }
                     PlayerMenu(
                         icon = Icons.Rounded.Subtitles,
                         contentDescription = "Subtitles",
-                        options = listOf(
-                            "off" to "Off",
-                            "en" to "English",
-                            "hi" to "हिंदी"
-                        ),
+                        options = availableSubs,
                         selectedValue = prefs.subtitleLanguage,
                         onSelect = prefs::updateSubtitleLanguage
                     )
@@ -898,29 +1065,43 @@ private fun PlayerMenu(
     }
 }
 
-private fun buildMediaItem(media: Media, url: String, subtitleLanguage: String): MediaItem {
-    val subtitles = if (subtitleLanguage.isNotBlank() && subtitleLanguage != "off") {
-        listOf(
-            MediaItem.SubtitleConfiguration.Builder(
-                Uri.parse("asset:///demo_$subtitleLanguage.vtt")
-            )
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(subtitleLanguage)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-        )
-    } else {
-        emptyList()
+private fun buildCandidateMediaItem(media: Media, candidate: StreamCandidate): MediaItem {
+    val mimeType = when (candidate.kind) {
+        StreamKind.M3U8 -> MimeTypes.APPLICATION_M3U8
+        StreamKind.DASH -> MimeTypes.APPLICATION_MPD
+        StreamKind.VIDEO -> when {
+            candidate.url.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+            candidate.url.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
     }
     return MediaItem.Builder()
-        .setUri(url)
+        .setUri(candidate.url)
+        .apply {
+            if (mimeType != null) setMimeType(mimeType)
+        }
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(media.title)
-                .setArtist(media.source)
+                .setArtist(candidate.source.ifBlank { media.source })
                 .build()
         )
-        .setSubtitleConfigurations(subtitles)
+        .build()
+}
+
+private fun buildSubtitleConfig(sub: SubtitleCandidate): MediaItem.SubtitleConfiguration {
+    val lower = sub.url.lowercase()
+    val mime = when {
+        ".vtt" in lower -> MimeTypes.TEXT_VTT
+        ".ass" in lower || ".ssa" in lower -> MimeTypes.TEXT_SSA
+        else -> MimeTypes.APPLICATION_SUBRIP
+    }
+    val langCode = sub.lang.take(2).lowercase().ifBlank { "en" }
+    return MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+        .setMimeType(mime)
+        .setLanguage(langCode)
+        .setLabel(sub.lang)
+        .setSelectionFlags(0)
         .build()
 }
 

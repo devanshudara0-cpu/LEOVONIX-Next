@@ -1,0 +1,10 @@
+package com.lagradost.cloudstream3
+
+import com.lagradost.cloudstream3.utils.Event
+
+class MainActivity {
+    companion object {
+        val afterPluginsLoadedEvent = Event<Boolean>()
+        var lastError: Throwable? = null
+    }
+}

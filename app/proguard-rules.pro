@@ -118,7 +118,39 @@
 -keep class com.timefourtv.** { *; }
 -keep class com.tvtwofourseven.** { *; }
 
-# Keep plugin entry point classes
+# Keep plugin entry point classes & CloudStream 3 SDK ABI for dynamic PathClassLoader plugins
+-keep class com.lagradost.** { *; }
+-keep interface com.lagradost.** { *; }
+-keep enum com.lagradost.** { *; }
+-dontwarn com.lagradost.**
+
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
+-keep class com.fleeksoft.ksoup.** { *; }
+-dontwarn com.fleeksoft.ksoup.**
+-keep class org.mozilla.** { *; }
+-dontwarn org.mozilla.**
+-keep class com.fasterxml.jackson.** { *; }
+-dontwarn com.fasterxml.jackson.**
+-keep class kotlinx.serialization.** { *; }
+-dontwarn kotlinx.serialization.**
+-keep class kotlinx.datetime.** { *; }
+-dontwarn kotlinx.datetime.**
+-keep class kotlinx.io.** { *; }
+-dontwarn kotlinx.io.**
+-keep class io.ktor.** { *; }
+-dontwarn io.ktor.**
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-keep class dev.whyoleg.cryptography.** { *; }
+-dontwarn dev.whyoleg.cryptography.**
+-keep class io.github.anilbeesetti.** { *; }
+-dontwarn io.github.anilbeesetti.**
+-keep class kotlin.reflect.** { *; }
+-keep class * extends com.lagradost.cloudstream3.plugins.BasePlugin { *; }
+-keep class * extends com.lagradost.cloudstream3.MainAPI { *; }
+-keep class * extends com.lagradost.cloudstream3.utils.ExtractorApi { *; }
+
 -keep class * implements com.leovonix.app.data.PluginLoader$PluginApi { *; }
 -keepclassmembers class * implements com.leovonix.app.data.PluginLoader$PluginApi {
     public <methods>;
@@ -128,6 +160,7 @@
 # Keep names for reflection
 -keepnames class * { *; }
 
-# Gson/JSON serialization
+# JSON / Kotlin serialization
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**

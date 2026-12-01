@@ -21,7 +21,6 @@ class ExtensionStore(private val context: Context) {
     private var enabledOverrides by mutableStateOf(loadEnabled())
 
     val pluginLoader = PluginLoader(context)
-    val leoVonixBridge = LeoVonixPluginBridge(context)
 
     // Cache for remote plugins with timestamp (observable so the UI recomposes on refresh)
     private var remotePluginsCache by mutableStateOf<List<ExtensionInfo>?>(null)
@@ -169,6 +168,7 @@ class ExtensionStore(private val context: Context) {
                             (0 until arr.length()).map { arr.optString(it) }.joinToString(", ")
                         } ?: "Global"
                         val remoteUrl = item.optString("url", "").ifBlank { null }
+                        val fileHash = item.optString("fileHash", "").ifBlank { null }
 
                         // Preserve the stored enabled state. Brand-new remote entries default OFF;
                         // explicit user overrides are applied by the `extensions` getter.
@@ -188,7 +188,8 @@ class ExtensionStore(private val context: Context) {
                                 category = builtIn?.category ?: category,
                                 url = builtIn?.url ?: remoteUrl,
                                 enabled = enabled,
-                                removable = false
+                                removable = false,
+                                fileHash = fileHash
                             )
                         )
                     }

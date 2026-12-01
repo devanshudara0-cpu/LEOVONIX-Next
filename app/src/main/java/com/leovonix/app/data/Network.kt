@@ -41,7 +41,7 @@ object Network {
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
 
-    private val sessionCookieJar = object : CookieJar {
+    val sessionCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (cookies.isEmpty()) return
             val host = url.host.lowercase()
@@ -96,7 +96,7 @@ object Network {
             .build()
     }.getOrNull()
 
-    private val resilientDns = object : Dns {
+    val resilientDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             if (hostname == "localhost" || hostname == "127.0.0.1") {
                 return Dns.SYSTEM.lookup(hostname)
@@ -117,15 +117,52 @@ object Network {
     val client: OkHttpClient = OkHttpClient.Builder()
         .dns(resilientDns)
         .cookieJar(sessionCookieJar)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
+
+    @Volatile
+    private var cloudStreamInitialized = false
+
+    fun initCloudStreamClients(context: android.content.Context) {
+        if (cloudStreamInitialized) return
+        synchronized(this) {
+            if (cloudStreamInitialized) return
+            val appCtx = context.applicationContext ?: context
+            com.lagradost.cloudstream3.CloudStreamApp.init(appCtx)
+            com.lagradost.cloudstream3.network.buildDefaultClient(appCtx, false).also { okClient ->
+                com.lagradost.cloudstream3.app.baseClient = okClient
+            }
+            com.lagradost.cloudstream3.network.buildDefaultClient(appCtx, true).also { insecureClient ->
+                @Suppress("OPT_IN_USAGE")
+                com.lagradost.cloudstream3.insecureApp.baseClient = insecureClient
+            }
+            runCatching {
+                org.schabi.newpipe.extractor.NewPipe.init(
+                    com.lagradost.cloudstream3.network.NewPipeOkHttpDownloader
+                )
+            }
+            cloudStreamInitialized = true
+        }
+    }
+
+    fun playerOkHttpClient(extraInterceptor: okhttp3.Interceptor? = null): OkHttpClient {
+        val builder = client.newBuilder()
+            .connectTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+        if (extraInterceptor != null) {
+            builder.addInterceptor(extraInterceptor)
+        }
+        return builder.build()
+    }
 
     fun cookiesForUrl(url: String): String {
         val httpUrl = url.toHttpUrlOrNull() ?: return ""

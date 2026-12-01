@@ -1,168 +1,48 @@
 package com.leovonix.app.data
 
 import android.content.Context
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleObserver
-import androidx.lifecycle.OnLifecycleEvent
+import android.util.Log
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.AnimeSearchResponse
+import com.lagradost.cloudstream3.DubStatus
+import com.lagradost.cloudstream3.LiveSearchResponse
+import com.lagradost.cloudstream3.LiveStreamLoadResponse
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.MovieSearchResponse
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.plugins.LoadedPluginRecord
+import com.lagradost.cloudstream3.plugins.PluginManager
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.ByteString
-import okio.Okio
 import java.io.File
-import java.io.FileOutputStream
-import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
-import java.util.jar.JarFile
-
-// Top-level parsing functions
-fun parsePluginManifest(json: String): PluginLoader.PluginManifest {
-    return runCatching {
-        val obj = org.json.JSONObject(json)
-        val catalogs = mutableListOf<PluginLoader.PluginCatalog>()
-        val catalogsArray = obj.optJSONArray("catalogs") ?: org.json.JSONArray()
-        for (i in 0 until catalogsArray.length()) {
-            val c = catalogsArray.optJSONObject(i) ?: continue
-            val extras = mutableListOf<String>()
-            val extrasArray = c.optJSONArray("extra") ?: org.json.JSONArray()
-            for (j in 0 until extrasArray.length()) {
-                val e = extrasArray.optJSONObject(j) ?: continue
-                e.optString("name").takeIf { it.isNotBlank() }?.let(extras::add)
-            }
-            catalogs += PluginLoader.PluginCatalog(
-                type = c.optString("type"),
-                id = c.optString("id"),
-                name = c.optString("name", c.optString("id")),
-                extras = extras
-            )
-        }
-        PluginLoader.PluginManifest(
-            name = obj.optString("name", "Unknown"),
-            version = obj.optInt("version", 1),
-            types = obj.optJSONArray("types")?.let { arr ->
-                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-            } ?: emptyList(),
-            catalogs = catalogs
-        )
-    }.getOrDefault(PluginLoader.PluginManifest("Unknown", 1, emptyList(), emptyList()))
-}
-
-fun parsePluginCatalogResult(json: String): PluginLoader.PluginCatalogResult {
-    return runCatching {
-        val obj = org.json.JSONObject(json)
-        val metas = mutableListOf<PluginLoader.PluginMeta>()
-        val metasArray = obj.optJSONArray("metas") ?: org.json.JSONArray()
-        for (i in 0 until metasArray.length()) {
-            val m = metasArray.optJSONObject(i) ?: continue
-            metas += PluginLoader.PluginMeta(
-                id = m.optString("id"),
-                type = m.optString("type"),
-                name = m.optString("name"),
-                poster = m.optString("poster").takeIf { it.isNotBlank() },
-                background = m.optString("background").takeIf { it.isNotBlank() },
-                genres = m.optJSONArray("genres")?.let { arr ->
-                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-                } ?: emptyList(),
-                releaseInfo = m.optString("releaseInfo").takeIf { it.isNotBlank() },
-                imdbRating = m.optDouble("imdbRating", 0.0),
-                runtime = m.optString("runtime").takeIf { it.isNotBlank() },
-                description = m.optString("description").takeIf { it.isNotBlank() }
-            )
-        }
-        PluginLoader.PluginCatalogResult(metas = metas, nextPage = obj.optString("nextPage").takeIf { it.isNotBlank() })
-    }.getOrDefault(PluginLoader.PluginCatalogResult(emptyList()))
-}
-
-fun parsePluginSearchResult(json: String): PluginLoader.PluginSearchResult {
-    return runCatching {
-        val obj = org.json.JSONObject(json)
-        val metas = mutableListOf<PluginLoader.PluginMeta>()
-        val metasArray = obj.optJSONArray("metas") ?: org.json.JSONArray()
-        for (i in 0 until metasArray.length()) {
-            val m = metasArray.optJSONObject(i) ?: continue
-            metas += PluginLoader.PluginMeta(
-                id = m.optString("id"),
-                type = m.optString("type"),
-                name = m.optString("name"),
-                poster = m.optString("poster").takeIf { it.isNotBlank() },
-                background = m.optString("background").takeIf { it.isNotBlank() },
-                genres = m.optJSONArray("genres")?.let { arr ->
-                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-                } ?: emptyList(),
-                releaseInfo = m.optString("releaseInfo").takeIf { it.isNotBlank() },
-                imdbRating = m.optDouble("imdbRating", 0.0),
-                runtime = m.optString("runtime").takeIf { it.isNotBlank() },
-                description = m.optString("description").takeIf { it.isNotBlank() }
-            )
-        }
-        PluginLoader.PluginSearchResult(metas = metas)
-    }.getOrDefault(PluginLoader.PluginSearchResult(emptyList()))
-}
-
-fun parsePluginStreamsResult(json: String): PluginLoader.PluginStreamsResult {
-    return runCatching {
-        val obj = org.json.JSONObject(json)
-        val streams = mutableListOf<PluginLoader.PluginStream>()
-        val streamsArray = obj.optJSONArray("streams") ?: org.json.JSONArray()
-        for (i in 0 until streamsArray.length()) {
-            val s = streamsArray.optJSONObject(i) ?: continue
-            val behaviorHints = s.optJSONObject("behaviorHints")?.let { hintsObj ->
-                mutableMapOf<String, Any>().apply {
-                    val keys = mutableListOf<String>()
-                    val iter = hintsObj.keys()
-                    while (iter.hasNext()) {
-                        keys.add(iter.next())
-                    }
-                    keys.forEach { name ->
-                        put(name, hintsObj.opt(name))
-                    }
-                }
-            }
-            streams += PluginLoader.PluginStream(
-                url = s.optString("url"),
-                name = s.optString("name").takeIf { it.isNotBlank() },
-                quality = s.optString("quality").takeIf { it.isNotBlank() },
-                behaviorHints = behaviorHints
-            )
-        }
-        PluginLoader.PluginStreamsResult(streams = streams)
-    }.getOrDefault(PluginLoader.PluginStreamsResult(emptyList()))
-}
-
-fun extractPluginManifest(pluginFile: File): org.json.JSONObject {
-    return runCatching {
-        val jarFile = JarFile(pluginFile)
-        val entry = jarFile.getEntry("manifest.json")
-            ?: throw RuntimeException("manifest.json not found in ${pluginFile.name}")
-        val inputStream = jarFile.getInputStream(entry)
-        val json = inputStream.readBytes().decodeToString()
-        jarFile.close()
-        org.json.JSONObject(json)
-    }.getOrDefault(org.json.JSONObject().apply {
-        put("name", "Unknown")
-        put("version", 1)
-    })
-}
+import kotlin.uuid.toJavaUuid
 
 class PluginLoader(
     val context: Context,
     private val client: OkHttpClient = Network.client
-) : LifecycleObserver {
-
-    private val pluginCache = ConcurrentHashMap<String, WeakReference<PluginApi>>()
-    private val loadJobs = ConcurrentHashMap<String, Job>()
-    private val pluginDir: File = File(context.cacheDir, "plugins").apply { mkdirs() }
-    private val leoVonixBridge = LeoVonixPluginBridge(context)
-
-    interface PluginApi {
-        suspend fun getManifest(): PluginManifest
-        suspend fun getCatalog(type: String, id: String, extras: Map<String, String>?): PluginCatalogResult
-        suspend fun search(query: String, type: String?): PluginSearchResult
-        suspend fun getStreams(type: String, id: String): PluginStreamsResult
-    }
+) {
+    private val pluginCache = ConcurrentHashMap<String, CloudStreamPluginApi>()
+    private val loadErrors = ConcurrentHashMap<String, String>()
+    private val downloadLocks = ConcurrentHashMap<String, Mutex>()
+    private val pluginDir: File = File(context.filesDir, "plugins").apply { mkdirs() }
 
     data class PluginManifest(
         val name: String,
@@ -193,71 +73,120 @@ class PluginLoader(
         val releaseInfo: String? = null,
         val imdbRating: Double = 0.0,
         val runtime: String? = null,
-        val description: String? = null
+        val description: String? = null,
+        val posterHeaders: Map<String, String>? = null
     )
 
     data class PluginSearchResult(
         val metas: List<PluginMeta>
     )
 
-    data class PluginStreamsResult(
-        val streams: List<PluginStream>
-    )
-
-    data class PluginStream(
+    data class PluginLoadedDetails(
+        val title: String,
         val url: String,
-        val name: String? = null,
-        val quality: String? = null,
-        val behaviorHints: Map<String, Any>? = null
+        val dataUrl: String? = null,
+        val posterUrl: String? = null,
+        val backdropUrl: String? = null,
+        val plot: String? = null,
+        val year: Int = 0,
+        val rating: Double = 0.0,
+        val durationMinutes: Int = 0,
+        val genres: List<String> = emptyList(),
+        val isSeries: Boolean = false,
+        val seasons: List<Season> = emptyList()
     )
 
-    @OnLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-    fun cleanup() {
-        loadJobs.values.forEach { it.cancel() }
-        pluginCache.clear()
+    interface PluginApi {
+        suspend fun getManifest(): PluginManifest
+        suspend fun getCatalog(type: String, id: String, extras: Map<String, String>?): PluginCatalogResult
+        suspend fun search(query: String, type: String?): PluginSearchResult
+        suspend fun loadDetails(url: String): PluginLoadedDetails?
+        suspend fun loadStreams(itemIdOrUrl: String, preferredQuality: String): ResolvedStreams
     }
 
+    fun lastError(extensionId: String): String? = loadErrors[extensionId.lowercase()]
+
+    fun loadedPluginCount(): Int = PluginManager.plugins.size
+
     suspend fun loadPlugin(extension: ExtensionInfo): PluginApi? {
-        val cacheKey = extension.id
-        pluginCache[cacheKey]?.get()?.let { return it }
+        val key = extension.id.lowercase()
+        pluginCache[key]?.let { return it }
 
-        val existingJob = loadJobs[cacheKey]
-        if (existingJob != null && existingJob.isActive) {
-            try {
-                existingJob.join()
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-            return pluginCache[cacheKey]?.get()
-        }
+        val mutex = downloadLocks.getOrPut(key) { Mutex() }
+        return mutex.withLock {
+            pluginCache[key]?.let { return@withLock it }
 
-        return withContext(Dispatchers.IO) {
-            try {
-                val pluginFile = downloadPlugin(extension)
-                val plugin = loadPluginClass(pluginFile, extension)
-                pluginCache[cacheKey] = WeakReference(plugin)
-                plugin
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
-            } finally {
-                loadJobs.remove(cacheKey)
-            }
-        }.also { plugin ->
-            if (plugin != null) {
-                loadJobs[cacheKey] = kotlinx.coroutines.Job()
+            withContext(Dispatchers.IO) {
+                try {
+                    Network.initCloudStreamClients(context)
+                    val pluginFile = downloadPlugin(extension)
+                    val record = PluginManager.loadSinglePlugin(
+                        context = context,
+                        file = pluginFile,
+                        internalName = extension.name,
+                        url = extension.url,
+                        expectedSha256 = extension.fileHash
+                    ) ?: run {
+                        val msg = "PluginManager returned null for ${extension.id} (${pluginFile.name})"
+                        loadErrors[key] = msg
+                        Log.w(TAG, msg)
+                        return@withContext null
+                    }
+
+                    val primaryApi = selectPrimaryApi(record, extension)
+                    if (primaryApi == null) {
+                        val msg = "${extension.name} loaded (${record.manifest.pluginClassName}) but registered 0 MainAPIs"
+                        loadErrors[key] = msg
+                        Log.w(TAG, msg)
+                        return@withContext null
+                    }
+
+                    val apiWrapper = CloudStreamPluginApi(extension, primaryApi, record)
+                    loadErrors.remove(key)
+                    pluginCache[key] = apiWrapper
+                    apiWrapper
+                } catch (t: Throwable) {
+                    val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}"
+                    loadErrors[key] = msg
+                    Log.w(TAG, "loadPlugin(${extension.id}) failed: $msg", t)
+                    null
+                }
             }
         }
+    }
+
+    private fun selectPrimaryApi(record: LoadedPluginRecord, extension: ExtensionInfo): MainAPI? {
+        val apis = record.registeredApis
+        if (apis.isEmpty()) return null
+        return apis.firstOrNull {
+            it.name.equals(extension.name, ignoreCase = true) ||
+                it.name.equals(extension.source, ignoreCase = true) ||
+                it.name.replace(" ", "").equals(extension.id, ignoreCase = true)
+        } ?: apis.first()
     }
 
     private suspend fun downloadPlugin(extension: ExtensionInfo): File = withContext(Dispatchers.IO) {
-        val url = extension.url
-            ?: throw IllegalArgumentException("Extension ${extension.id} has no URL")
-        val fileName = "${extension.id}.cs3"
+        val url = extension.url?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Extension ${extension.id} has no download URL")
+        val sanitizedId = extension.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val fileName = "$sanitizedId.cs3"
         val targetFile = File(pluginDir, fileName)
 
-        if (targetFile.exists() && targetFile.length() > 1000) {
-            return@withContext targetFile
+        val expectedHash = extension.fileHash?.takeIf {
+            it.length == 64 && !it.contains("placeholder", ignoreCase = true)
+        }
+
+        if (targetFile.exists() && targetFile.length() > 256L) {
+            if (expectedHash == null) {
+                return@withContext targetFile
+            }
+            val actualHash = runCatching { PluginManager.sha256Hex(targetFile) }.getOrNull()
+            if (actualHash != null && actualHash.equals(expectedHash, ignoreCase = true)) {
+                return@withContext targetFile
+            }
+            // Stale version or hash mismatch: make writable before deleting (Android 14+ read-only)
+            runCatching { targetFile.setWritable(true) }
+            targetFile.delete()
         }
 
         val request = Request.Builder()
@@ -267,125 +196,372 @@ class PluginLoader(
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw RuntimeException("Failed to download plugin: HTTP ${response.code}")
+                throw IllegalStateException("HTTP ${response.code} downloading ${targetFile.name}")
             }
-            val body = response.body ?: throw RuntimeException("Empty response body")
+            val bytes = response.body?.bytes()
+                ?: throw IllegalStateException("Empty response body downloading ${targetFile.name}")
+            if (bytes.size < 64) {
+                throw IllegalStateException("Downloaded .cs3 too small (${bytes.size} bytes)")
+            }
             val tempFile = File(pluginDir, "$fileName.tmp")
-            tempFile.outputStream().use { out ->
-                out.write(body.source().readByteArray())
+            tempFile.writeBytes(bytes)
+            if (targetFile.exists()) {
+                runCatching { targetFile.setWritable(true) }
+                targetFile.delete()
             }
-            if (tempFile.renameTo(targetFile)) {
-                return@withContext targetFile
-            } else {
-                throw RuntimeException("Failed to move plugin file")
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
             }
+            targetFile
         }
     }
 
-    private suspend fun loadPluginClass(pluginFile: File, extension: ExtensionInfo): PluginApi {
-        val classLoader = dalvik.system.DexClassLoader(
-            pluginFile.absolutePath,
-            pluginDir.absolutePath,
-            null,
-            context.classLoader
-        )
-
-        val manifestJson = extractPluginManifest(pluginFile)
-        val pluginClassName = manifestJson.optString("pluginClassName")
-            ?: throw RuntimeException("No pluginClassName in manifest")
-
-        val pluginClass = classLoader.loadClass(pluginClassName)
-        val pluginInstance = pluginClass.getDeclaredConstructor().newInstance()
-
-        val loadedPlugin = leoVonixBridge.loadPlugin(extension)
-        if (loadedPlugin != null && loadedPlugin.mainAPIs.isNotEmpty()) {
-            return LeoVonixPluginAdapter(loadedPlugin.mainAPIs.first(), extension)
-        }
-
-        return LegacyPluginAdapter(pluginClass, pluginInstance)
-    }
-
-    private inner class LegacyPluginAdapter(
-        private val pluginClass: Class<*>,
-        private val pluginInstance: Any
-    ) : PluginApi {
-
-        override suspend fun getManifest(): PluginManifest = runCatching {
-            val manifestMethod = pluginClass.getMethod("getManifest")
-            val result = manifestMethod.invoke(pluginInstance)
-            parsePluginManifest(result as String)
-        }.getOrDefault(PluginManifest("Unknown", 1, emptyList(), emptyList()))
-
-        override suspend fun getCatalog(type: String, id: String, extras: Map<String, String>?): PluginCatalogResult = runCatching {
-            val method = pluginClass.getMethod("getCatalog", String::class.java, String::class.java, Map::class.java)
-            val result = method.invoke(pluginInstance, type, id, extras ?: emptyMap<String, String>())
-            parsePluginCatalogResult(result as String)
-        }.getOrDefault(PluginCatalogResult(emptyList()))
-
-        override suspend fun search(query: String, type: String?): PluginSearchResult = runCatching {
-            val method = pluginClass.getMethod("search", String::class.java, String::class.java)
-            val result = method.invoke(pluginInstance, query, type ?: "")
-            parsePluginSearchResult(result as String)
-        }.getOrDefault(PluginSearchResult(emptyList()))
-
-        override suspend fun getStreams(type: String, id: String): PluginStreamsResult = runCatching {
-            val method = pluginClass.getMethod("getStreams", String::class.java, String::class.java)
-            val result = method.invoke(pluginInstance, type, id)
-            parsePluginStreamsResult(result as String)
-        }.getOrDefault(PluginStreamsResult(emptyList()))
-    }
-
-    private inner class LeoVonixPluginAdapter(
-        private val mainAPI: LeoVonixPluginBridge.MainAPI,
-        private val extension: ExtensionInfo
+    inner class CloudStreamPluginApi(
+        private val extension: ExtensionInfo,
+        val mainAPI: MainAPI,
+        val record: LoadedPluginRecord
     ) : PluginApi {
 
         override suspend fun getManifest(): PluginManifest {
             return PluginManifest(
                 name = mainAPI.name,
-                version = 1,
-                types = mainAPI.supportedTypes.toList(),
+                version = record.manifest.version ?: 1,
+                types = mainAPI.supportedTypes.map { mapTvType(it) }.distinct(),
                 catalogs = mainAPI.mainPage.map { page ->
                     PluginCatalog(
-                        type = page.name,
+                        type = mapTvType(mainAPI.supportedTypes.firstOrNull()),
                         id = page.data,
-                        name = page.name,
-                        extras = emptyList()
+                        name = page.name
                     )
                 }
             )
         }
 
-        override suspend fun getCatalog(type: String, id: String, extras: Map<String, String>?): PluginCatalogResult {
-            val request = LeoVonixPluginBridge.MainPageRequest(
-                name = type,
-                data = id,
-                horizontalImages = false
+        override suspend fun getCatalog(
+            type: String,
+            id: String,
+            extras: Map<String, String>?
+        ): PluginCatalogResult {
+            val pageData = mainAPI.mainPage.firstOrNull { it.data == id || it.name == id }
+                ?: mainAPI.mainPage.firstOrNull()
+                ?: return PluginCatalogResult(emptyList())
+            val req = MainPageRequest(
+                name = pageData.name,
+                data = pageData.data,
+                horizontalImages = pageData.horizontalImages
             )
-            val response = mainAPI.getMainPage(1, request)
-            val metas = response?.items?.flatMap { it.list }?.map { sr ->
-                LeoVonixPluginBridge.parseSearchResponseToMeta(sr)
-            } ?: emptyList()
-            return PluginCatalogResult(metas = metas)
+            val response = mainAPI.getMainPage(1, req) ?: return PluginCatalogResult(emptyList())
+            val metas = response.items.flatMap { it.list }.map { searchResponseToMeta(it) }
+            return PluginCatalogResult(
+                metas = metas,
+                nextPage = if (response.hasNext) "2" else null
+            )
         }
 
         override suspend fun search(query: String, type: String?): PluginSearchResult {
-            val results = mainAPI.search(query)
-            val metas = results?.map { sr ->
-                LeoVonixPluginBridge.parseSearchResponseToMeta(sr)
-            } ?: emptyList()
+            val results = mainAPI.search(query, 1)?.items ?: mainAPI.search(query) ?: emptyList()
+            val metas = results.map { searchResponseToMeta(it) }
             return PluginSearchResult(metas = metas)
         }
 
-        override suspend fun getStreams(type: String, id: String): PluginStreamsResult {
-            // LeoVonix plugins use loadLinks with callbacks which is complex to implement via reflection
-            // For now, return empty streams - stream resolution will be handled by fallback scrapers
-            return PluginStreamsResult(streams = emptyList())
+        override suspend fun loadDetails(url: String): PluginLoadedDetails? {
+            val cleanUrl = cleanItemUrl(url)
+            val loadResp = mainAPI.load(cleanUrl) ?: return null
+            return mapLoadResponse(loadResp)
+        }
+
+        override suspend fun loadStreams(itemIdOrUrl: String, preferredQuality: String): ResolvedStreams {
+            val subtitleList = Collections.synchronizedList(mutableListOf<SubtitleCandidate>())
+            val linkList = Collections.synchronizedList(mutableListOf<StreamCandidate>())
+            val errors = mutableListOf<String>()
+
+            val subCallback: (SubtitleFile) -> Unit = { sub ->
+                if (sub.url.isNotBlank()) {
+                    subtitleList.add(
+                        SubtitleCandidate(
+                            lang = sub.lang,
+                            url = sub.url,
+                            headers = sub.headers.orEmpty()
+                        )
+                    )
+                }
+            }
+
+            val linkCallback: (ExtractorLink) -> Unit = { link ->
+                if (link.url.isNotBlank() || link is ExtractorLinkPlayList) {
+                    linkList.add(extractorLinkToCandidate(link, mainAPI.name))
+                }
+            }
+
+            val targetData = when {
+                itemIdOrUrl.startsWith(PREFIX_EP_DATA) -> itemIdOrUrl.removePrefix(PREFIX_EP_DATA)
+                itemIdOrUrl.startsWith(PREFIX_URL) -> {
+                    val detailUrl = itemIdOrUrl.removePrefix(PREFIX_URL)
+                    resolveDataUrlFromLoad(detailUrl, errors) ?: detailUrl
+                }
+                else -> {
+                    val stripped = cleanItemUrl(itemIdOrUrl)
+                    resolveDataUrlFromLoad(stripped, errors) ?: stripped
+                }
+            }
+
+            runCatching {
+                mainAPI.loadLinks(targetData, false, subCallback, linkCallback)
+            }.onFailure { err ->
+                errors += "loadLinks(${mainAPI.name}): ${err.message}"
+                Log.w(TAG, "loadLinks error on ${mainAPI.name}: ${err.message}", err)
+            }
+
+            // Fallback: if dataUrl yielded nothing and differs from detail URL, retry directly with detail URL
+            val fallbackUrl = cleanItemUrl(itemIdOrUrl)
+            if (linkList.isEmpty() && targetData != fallbackUrl && fallbackUrl.isNotBlank()) {
+                runCatching {
+                    mainAPI.loadLinks(fallbackUrl, false, subCallback, linkCallback)
+                }.onFailure { err ->
+                    errors += "fallback loadLinks(${mainAPI.name}): ${err.message}"
+                }
+            }
+
+            val ranked = rankCandidates(linkList.distinctBy { "${it.url}|${it.quality}" }, preferredQuality)
+            return ResolvedStreams(
+                candidates = ranked,
+                subtitles = subtitleList.distinctBy { it.url },
+                providerUsed = extension.source.ifBlank { mainAPI.name },
+                errors = errors
+            )
+        }
+
+        private suspend fun resolveDataUrlFromLoad(detailUrl: String, errors: MutableList<String>): String? {
+            return runCatching {
+                when (val resp = mainAPI.load(detailUrl)) {
+                    is MovieLoadResponse -> resp.dataUrl
+                    is LiveStreamLoadResponse -> resp.dataUrl
+                    is TvSeriesLoadResponse -> resp.episodes.firstOrNull()?.data
+                    is AnimeLoadResponse -> {
+                        val eps = resp.episodes[DubStatus.Subbed]
+                            ?: resp.episodes[DubStatus.Dubbed]
+                            ?: resp.episodes.values.firstOrNull()
+                        eps?.firstOrNull()?.data
+                    }
+                    else -> null
+                }
+            }.onFailure { err ->
+                errors += "load(${mainAPI.name}): ${err.message}"
+            }.getOrNull()
+        }
+
+        private fun mapLoadResponse(resp: LoadResponse): PluginLoadedDetails {
+            val genres = resp.tags.orEmpty().distinct().take(3)
+            val year = resp.year ?: 0
+            val rating = resp.score?.toDouble(10) ?: 7.5
+            val duration = resp.duration ?: 0
+            val seasons = mutableListOf<Season>()
+            var dataUrl: String? = null
+            var isSeries = false
+
+            when (resp) {
+                is MovieLoadResponse -> {
+                    dataUrl = resp.dataUrl
+                }
+                is LiveStreamLoadResponse -> {
+                    dataUrl = resp.dataUrl
+                }
+                is TvSeriesLoadResponse -> {
+                    isSeries = true
+                    seasons += groupEpisodesBySeason(resp.episodes, resp.url)
+                }
+                is AnimeLoadResponse -> {
+                    isSeries = true
+                    val eps = resp.episodes[DubStatus.Subbed]
+                        ?: resp.episodes[DubStatus.Dubbed]
+                        ?: resp.episodes.values.firstOrNull().orEmpty()
+                    seasons += groupEpisodesBySeason(eps, resp.url)
+                }
+            }
+
+            return PluginLoadedDetails(
+                title = resp.name,
+                url = resp.url,
+                dataUrl = dataUrl,
+                posterUrl = resp.posterUrl,
+                backdropUrl = resp.backgroundPosterUrl ?: resp.posterUrl,
+                plot = resp.plot,
+                year = year,
+                rating = rating,
+                durationMinutes = duration,
+                genres = genres,
+                isSeries = isSeries,
+                seasons = seasons
+            )
+        }
+
+        private fun groupEpisodesBySeason(
+            episodes: List<com.lagradost.cloudstream3.Episode>,
+            seriesUrl: String
+        ): List<Season> {
+            if (episodes.isEmpty()) return emptyList()
+            val bySeason = linkedMapOf<Int, MutableList<Episode>>()
+            episodes.forEachIndexed { idx, ep ->
+                val sNum = ep.season ?: 1
+                val eNum = ep.episode ?: (idx + 1)
+                val mapped = Episode(
+                    id = "cs3:${extension.id}:s${sNum}e${eNum}:${ep.data.hashCode()}",
+                    episodeNumber = eNum,
+                    seasonNumber = sNum,
+                    title = ep.name?.takeIf { it.isNotBlank() } ?: "Episode $eNum",
+                    overview = ep.description.orEmpty(),
+                    thumbnail = ep.posterUrl.orEmpty(),
+                    videoUrl = "",
+                    data = "$PREFIX_EP_DATA${ep.data}"
+                )
+                bySeason.getOrPut(sNum) { mutableListOf() }.add(mapped)
+            }
+            return bySeason.map { (sNum, eps) ->
+                Season(
+                    seasonNumber = sNum,
+                    title = "Season $sNum",
+                    episodes = eps.sortedBy { it.episodeNumber }
+                )
+            }.sortedBy { it.seasonNumber }
+        }
+
+        private fun searchResponseToMeta(sr: SearchResponse): PluginMeta {
+            val year = when (sr) {
+                is MovieSearchResponse -> sr.year
+                is TvSeriesSearchResponse -> sr.year
+                is AnimeSearchResponse -> sr.year
+                else -> null
+            }
+            val typeStr = mapTvType(sr.type)
+            return PluginMeta(
+                id = "$PREFIX_URL${sr.url}",
+                type = typeStr,
+                name = sr.name,
+                poster = sr.posterUrl,
+                background = sr.posterUrl,
+                genres = listOfNotNull(sr.quality?.name).ifEmpty {
+                    listOf(
+                        when (typeStr) {
+                            "series" -> "Series"
+                            "anime" -> "Anime"
+                            "live" -> "Live"
+                            else -> "Movie"
+                        }
+                    )
+                },
+                releaseInfo = year?.toString(),
+                imdbRating = sr.score?.toDouble(10) ?: 0.0,
+                runtime = null,
+                description = "${sr.name} (${mainAPI.name})",
+                posterHeaders = sr.posterHeaders
+            )
+        }
+
+        private fun mapTvType(tvType: TvType?): String = when (tvType) {
+            TvType.TvSeries, TvType.AsianDrama -> "series"
+            TvType.Anime, TvType.AnimeMovie, TvType.OVA -> "anime"
+            TvType.Live -> "live"
+            else -> "movie"
+        }
+
+        private fun cleanItemUrl(raw: String): String {
+            return when {
+                raw.startsWith(PREFIX_URL) -> raw.removePrefix(PREFIX_URL)
+                raw.startsWith(PREFIX_EP_DATA) -> raw.removePrefix(PREFIX_EP_DATA)
+                raw.contains('|') -> raw.substringAfter('|')
+                else -> raw
+            }
         }
     }
 
     fun clearCache() {
         pluginCache.clear()
-        pluginDir.listFiles()?.forEach { it.delete() }
+        loadErrors.clear()
+        PluginManager.plugins.keys.toList().forEach { PluginManager.unloadPlugin(it) }
+        pluginDir.listFiles()?.forEach { file ->
+            runCatching { file.setWritable(true) }
+            file.delete()
+        }
+    }
+
+    companion object {
+        private const val TAG = "LEOVONIX_PluginLoader"
+        const val PREFIX_URL = "cs3url|"
+        const val PREFIX_EP_DATA = "cs3ep|"
+
+        fun extractorLinkToCandidate(link: ExtractorLink, providerApiName: String? = null): StreamCandidate {
+            val kind = when (link.type) {
+                ExtractorLinkType.M3U8 -> StreamKind.M3U8
+                ExtractorLinkType.DASH -> StreamKind.DASH
+                else -> StreamKind.VIDEO
+            }
+            val drm = (link as? DrmExtractorLink)?.let { d ->
+                StreamDrmInfo(
+                    uuid = d.uuid.toJavaUuid(),
+                    kid = d.kid,
+                    key = d.key,
+                    kty = d.kty,
+                    licenseUrl = d.licenseUrl,
+                    keyRequestParameters = d.keyRequestParameters
+                )
+            }
+            val slices = (link as? ExtractorLinkPlayList)?.playlist?.map {
+                it.url to it.durationUs
+            }.orEmpty()
+            val qLabel = Qualities.getStringByInt(link.quality).ifBlank {
+                if (link.quality > 0) "${link.quality}p" else ""
+            }
+            return StreamCandidate(
+                url = link.url,
+                name = link.name.ifBlank { link.source },
+                source = link.source,
+                quality = link.quality,
+                qualityLabel = qLabel,
+                referer = link.referer,
+                headers = link.headers,
+                kind = kind,
+                extractorData = link.extractorData,
+                providerApiName = providerApiName ?: link.source,
+                drm = drm,
+                audioTracks = link.audioTracks.map {
+                    AudioTrackCandidate(url = it.url, headers = it.headers.orEmpty())
+                },
+                playlistSlices = slices
+            )
+        }
+
+        fun rankCandidates(candidates: List<StreamCandidate>, preferredQuality: String): List<StreamCandidate> {
+            val targetP = when {
+                preferredQuality.contains("4k", true) || preferredQuality.contains("2160") -> 2160
+                preferredQuality.contains("1440") -> 1440
+                preferredQuality.contains("1080") -> 1080
+                preferredQuality.contains("720") -> 720
+                preferredQuality.contains("480") -> 480
+                preferredQuality.contains("360") -> 360
+                else -> 1080
+            }
+            return candidates
+                .filter { it.url.isNotBlank() || it.playlistSlices.isNotEmpty() }
+                .sortedWith(
+                    compareByDescending<StreamCandidate> { c ->
+                        if (preferredQuality.equals("Auto", ignoreCase = true)) {
+                            c.quality
+                        } else if (c.quality == targetP) {
+                            10_000 + c.quality
+                        } else if (c.quality in 1..targetP) {
+                            5_000 + c.quality
+                        } else {
+                            c.quality
+                        }
+                    }.thenByDescending { c ->
+                        when (c.kind) {
+                            StreamKind.M3U8 -> 3
+                            StreamKind.DASH -> 2
+                            StreamKind.VIDEO -> 1
+                        }
+                    }
+                )
+        }
     }
 }

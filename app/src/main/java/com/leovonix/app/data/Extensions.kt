@@ -24,7 +24,8 @@ data class ExtensionInfo(
     val category: String = "Bollywood & Hindi",
     val url: String? = null,
     val enabled: Boolean = true,
-    val removable: Boolean = false
+    val removable: Boolean = false,
+    val fileHash: String? = null
 )
 
 // Top 8-10 reliable providers enabled by default

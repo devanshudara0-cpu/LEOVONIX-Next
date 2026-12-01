@@ -159,6 +159,7 @@ object MediaRegistry {
     }
 
     private val streamHeaders = ConcurrentHashMap<String, Map<String, String>>()
+    private val resolvedStreamsCache = ConcurrentHashMap<String, CacheEntry<ResolvedStreams>>()
 
     fun putStreamHeaders(url: String, headers: Map<String, String>) {
         if (url.isBlank() || headers.isEmpty()) return
@@ -171,12 +172,30 @@ object MediaRegistry {
     fun getStreamHeaders(url: String): Map<String, String> =
         streamHeaders[url] ?: emptyMap()
 
+    fun putResolvedStreams(mediaId: String, qualityKey: String, resolved: ResolvedStreams) {
+        if (resolvedStreamsCache.size > MAX_QUALITY_STREAMS) {
+            resolvedStreamsCache.clear()
+        }
+        resolvedStreamsCache["$mediaId|$qualityKey"] = CacheEntry(resolved)
+        resolvedStreamsCache[mediaId] = CacheEntry(resolved)
+    }
+
+    fun getResolvedStreams(mediaId: String, qualityKey: String): ResolvedStreams? {
+        val entry = resolvedStreamsCache["$mediaId|$qualityKey"] ?: resolvedStreamsCache[mediaId]
+        if (entry == null || entry.isExpired(QUALITY_TTL_MS)) {
+            resolvedStreamsCache.remove("$mediaId|$qualityKey")
+            return null
+        }
+        return entry.value
+    }
+
     fun clear() {
         items.clear()
         qualityStreams.clear()
         accessOrder.clear()
         qualityAccessOrder.clear()
         streamHeaders.clear()
+        resolvedStreamsCache.clear()
     }
 
     fun stats(): String = "Items: ${items.size}/${MAX_ITEMS}, Quality: ${qualityStreams.size}/${MAX_QUALITY_STREAMS}"

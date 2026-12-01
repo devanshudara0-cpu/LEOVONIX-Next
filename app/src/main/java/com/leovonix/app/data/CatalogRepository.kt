@@ -22,7 +22,24 @@ class CatalogRepository(
         get() = store.remoteExtensions.size
 
     private val cinemetaProvider = CinemetaSearchProvider()
-    private val leoVonixBridge = LeoVonixPluginBridge(store.pluginLoader.context)
+
+    val lastSearchDiagnostics = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun lastPluginError(id: String): String? = store.pluginLoader.lastError(id)
+
+    fun lastDiagnosticSummary(): String {
+        val loaded = store.pluginLoader.loadedPluginCount()
+        val entries = lastSearchDiagnostics.entries.toList()
+        val okCount = entries.count { !it.value.startsWith("Failed") && !it.value.startsWith("0 ") }
+        val failures = entries.filter { it.value.startsWith("Failed") }.take(3)
+            .joinToString("; ") { "${it.key}: ${it.value.removePrefix("Failed: ")}" }
+        return buildString {
+            append("Sources: $activeExtensionCount active • $loaded .cs3 DEX loaded • $okCount matched")
+            if (failures.isNotBlank()) {
+                append("\nErrors: $failures")
+            }
+        }
+    }
 
     // Top primary servers for global search
     private val primarySearchExtensions = setOf(
@@ -68,19 +85,19 @@ class CatalogRepository(
 
     private suspend fun loadPluginCatalog(extension: ExtensionInfo, type: String, catalogId: String): List<Media> {
         val extId = normalizedId(extension.id)
-        if (extId in scraperToExtension) {
-            val direct = fallbackScraperCatalog(extId)
-            if (direct.isNotEmpty()) return direct
-        }
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
-            val manifest = plugin.getManifest()
-            val catalog = manifest.catalogs.firstOrNull { it.type == type && it.id == catalogId }
+            val manifest = runCatching { plugin.getManifest() }.getOrNull()
+            val catalog = manifest?.catalogs?.firstOrNull { it.id == catalogId }
+                ?: manifest?.catalogs?.firstOrNull { it.type == type }
+                ?: manifest?.catalogs?.firstOrNull()
             if (catalog != null) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        val result = plugin.getCatalog(type, catalogId, null)
+                        val result = plugin.getCatalog(catalog.type, catalog.id, null)
                         result.metas.map { meta -> metaToMedia(meta, extension) }
+                    }.onFailure { err ->
+                        Log.w(SEARCH_TAG, "${extension.id} .cs3 home failed: ${err.message}")
                     }.getOrDefault(emptyList())
                 }
             } else {
@@ -89,53 +106,96 @@ class CatalogRepository(
         } else {
             emptyList()
         }
-        if (pluginResults.isEmpty()) {
-            return fallbackScraperCatalog(extension.id)
+        if (pluginResults.isNotEmpty()) {
+            return pluginResults
         }
-        return pluginResults
+        return fallbackScraperCatalog(extId)
     }
 
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
         val extId = normalizedId(extension.id)
-        if (extId in scraperToExtension) {
-            // Fast path: run our native DoH-backed scraper directly without blocking on .cs3 plugin download/DEX load
-            return fallbackScraperSearch(extId, query)
-        }
+        var pluginError: String? = null
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val result = plugin.search(query, null)
                     result.metas.map { meta -> metaToMedia(meta, extension) }
+                }.onFailure { err ->
+                    pluginError = err.message ?: err.javaClass.simpleName
+                    Log.w(SEARCH_TAG, "${extension.id} .cs3 search failed: $pluginError")
                 }.getOrDefault(emptyList())
             }
         } else {
+            pluginError = store.pluginLoader.lastError(extId)
             emptyList()
         }
-        if (pluginResults.isEmpty()) {
-            return fallbackScraperSearch(extension.id, query)
+
+        if (pluginResults.isNotEmpty()) {
+            lastSearchDiagnostics[extension.source] = "OK (${pluginResults.size} via .cs3)"
+            return pluginResults
         }
-        return pluginResults
+
+        if (extId in scraperToExtension) {
+            val fallbackResults = runCatching { fallbackScraperSearch(extId, query) }
+                .onFailure { err ->
+                    pluginError = "${pluginError ?: ""}; fallback: ${err.message}".trim(';', ' ')
+                }
+                .getOrDefault(emptyList())
+            if (fallbackResults.isNotEmpty()) {
+                lastSearchDiagnostics[extension.source] = "Fallback (${fallbackResults.size})"
+                return fallbackResults
+            }
+        }
+
+        lastSearchDiagnostics[extension.source] = if (!pluginError.isNullOrBlank()) {
+            "Failed: $pluginError"
+        } else {
+            "0 results"
+        }
+        return emptyList()
     }
 
     private fun metaToMedia(meta: PluginLoader.PluginMeta, extension: ExtensionInfo): Media {
         val posterUrl = meta.poster?.let { absoluteUrl(extension.url.orEmpty(), it) } ?: ""
         val backdropUrl = meta.background?.let { absoluteUrl(extension.url.orEmpty(), it) } ?: posterUrl
+        if (posterUrl.isNotBlank() && !meta.posterHeaders.isNullOrEmpty()) {
+            MediaRegistry.putStreamHeaders(posterUrl, meta.posterHeaders)
+        }
+        val cleanKey = meta.id.hashCode().toUInt().toString(16)
+        val storedItemId = if (
+            meta.id.startsWith(PluginLoader.PREFIX_URL) ||
+            meta.id.startsWith(PluginLoader.PREFIX_EP_DATA)
+        ) {
+            meta.id
+        } else {
+            "${meta.type}|${meta.id}"
+        }
         return Media(
-            id = "plugin:${extension.id}:${meta.type}:${meta.id}",
+            id = "plugin:${extension.id}:${meta.type}:$cleanKey",
             title = cleanText(meta.name, 140),
             year = parseYear(meta.releaseInfo),
             rating = meta.imdbRating.takeIf { it > 0.0 } ?: 7.5,
             durationMinutes = parseDurationMinutes(meta.runtime),
-            genres = meta.genres.distinct().take(3).ifEmpty { listOf(when (meta.type) { "series" -> "Series"; "anime" -> "Anime"; else -> "Movie" }) },
+            genres = meta.genres.distinct().take(3).ifEmpty {
+                listOf(
+                    when (meta.type) {
+                        "series" -> "Series"
+                        "anime" -> "Anime"
+                        "live" -> "Live"
+                        else -> "Movie"
+                    }
+                )
+            },
             synopsis = cleanText(meta.description.orEmpty(), 700).ifBlank { "From ${extension.name}." },
             posterUrl = posterUrl,
             backdropUrl = backdropUrl,
             videoUrl = "",
             source = extension.source,
             providerId = extension.id,
-            providerItemId = "${meta.type}|${meta.id}",
-            isSeries = meta.type == "series"
+            providerItemId = storedItemId,
+            isSeries = meta.type == "series" || meta.type == "anime",
+            isLive = meta.type == "live"
         )
     }
 
@@ -179,7 +239,7 @@ class CatalogRepository(
         else -> emptyList()
     }
 
-    /** Extension-to-scraper mapping — each scraper name maps to its built-in extension id. */
+    /** Extension-to-scraper mapping — each fallback scraper name maps to its built-in extension id. */
     private val scraperToExtension = mapOf(
         "hindmoviez" to "hindmoviez",
         "hdhub4u" to "hdhub4u",
@@ -245,11 +305,11 @@ class CatalogRepository(
 
     /** Main synchronous search with hard timeout - runs on IO dispatcher */
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
+        lastSearchDiagnostics.clear()
         val results = runCatching {
             doSearch(query)
         }.getOrDefault(demoCatalog)
 
-        // Ensure results are registered for playback
         MediaRegistry.register(results)
         results
     }
@@ -263,84 +323,62 @@ class CatalogRepository(
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(trimmed)
 
-        // 1. Cinemeta search (primary, fast) - runs in parallel
         val cinemetaDeferred = queries.map { q -> async { searchCinemetaSafe(q) } }
 
-        // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait), only enabled ones
-        val enabledIds = store.remoteExtensions.map { it.id }.toSet()
-        val builtInDeferred = async { runBuiltInScrapers(normalizedQuery, enabledIds) }
-
-        // 3. Every enabled extension in parallel, each hard-bounded so a slow/blocked one can't stall the rest
         val primaryResults = store.remoteExtensions
             .filter { it.enabled }
             .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
             .awaitAll()
             .flatten()
 
-        // Wait for all parallel searches
         val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
-        val builtInResults = builtInDeferred.await()
 
-        // Combine and deduplicate
-        val all = (local + cinemetaResults + builtInResults + primaryResults)
+        val workingSet = (local + cinemetaResults + primaryResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
-        // Use all results: no artificial narrowing cap. Prefer high-confidence matches but never drop providers solely due to fuzzy score.
-        val workingSet = all
-
         val deduplicated = workingSet
-            // Group on the cleaned title so "Download Loki (Season 1 - 2) Dual Audio…" merges with "Loki"
             .groupBy { titleKey(cleanSearchTitle(it.title)).ifEmpty { it.id } }
             .mapValues { (_, group) ->
                 group.maxByOrNull {
                     (if (it.videoUrl.isNotBlank()) 30 else 0) +
-                    it.year +
-                    (if (it.rating > 8.0) 20 else 0)
+                        it.year +
+                        (if (it.rating > 8.0) 20 else 0)
                 } ?: group.first()
             }
             .values
             .toList()
 
-        // Enhanced scoring with fuzzy matching
         val sorted = deduplicated.sortedByDescending { media ->
             var score = 0
             val lowerTitle = media.title.lowercase()
             val lowerQ = trimmed.lowercase()
 
-            // Exact match bonuses
             if (lowerTitle == lowerQ) score += 1000
             else if (lowerTitle.startsWith(lowerQ)) score += 500
             else if (lowerTitle.contains(lowerQ)) score += 300
 
-            // Fuzzy match score (Levenshtein-based)
             val fuzzy = fuzzyScore(lowerTitle, lowerQ)
             if (fuzzy >= 95) score += 200
             else if (fuzzy >= 85) score += 150
             else if (fuzzy >= 75) score += 100
             else if (fuzzy >= 65) score += 50
 
-            // Query expansion bonuses
             queries.forEach { q ->
                 if (lowerTitle.contains(q.lowercase())) score += 50
             }
 
-            // Quality bonuses
             score += (media.rating * 10).toInt()
             score += media.year
-
             score
         }
 
-        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Built-in: ${builtInResults.size}, Primary: ${primaryResults.size})")
+        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Extensions: ${primaryResults.size})")
         MediaRegistry.register(sorted)
         sorted
     }
 
     /**
-     * Streams results progressively. Cinemeta and every enabled extension run as independent
-     * children of one channelFlow: each emits the moment it finishes, each is hard-bounded by a
-     * timeout, and none waits on another — a slow or blocked provider can't delay or hide the rest.
-     * The flow completes once every source has finished (or timed out).
+     * Streams results progressively. Cinemeta and every enabled extension run concurrently in one channelFlow.
      */
     fun searchStream(query: String): Flow<Media> = channelFlow {
         val trimmed = query.trim()
@@ -349,6 +387,8 @@ class CatalogRepository(
             return@channelFlow
         }
         if (trimmed.length < 2) return@channelFlow
+
+        lastSearchDiagnostics.clear()
 
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(normalizedQuery)
@@ -363,7 +403,6 @@ class CatalogRepository(
 
         queries.forEach { q -> launch { emitFresh(searchCinemetaSafe(q)) } }
 
-        // Primary providers are launched first only so they get scheduled first; all run concurrently.
         store.remoteExtensions
             .filter { it.enabled }
             .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
@@ -375,34 +414,41 @@ class CatalogRepository(
             supervisorScope {
                 val movies = async { runCatching { cinemetaProvider.searchMovies(query) }.getOrDefault(emptyList()) }
                 val series = async { runCatching { cinemetaProvider.searchSeries(query) }.getOrDefault(emptyList()) }
-                movies.await() + series.await()
+                val combined = movies.await() + series.await()
+                lastSearchDiagnostics["Cinemeta"] = if (combined.isNotEmpty()) "OK (${combined.size})" else "0 results"
+                combined
             }
-        } ?: emptyList<Media>().also { Log.d(SEARCH_TAG, "cinemeta: timed out after ${CINEMETA_TIMEOUT_MS}ms for '$query'") }
+        } ?: emptyList<Media>().also {
+            lastSearchDiagnostics["Cinemeta"] = "Timed out"
+            Log.d(SEARCH_TAG, "cinemeta: timed out after ${CINEMETA_TIMEOUT_MS}ms for '$query'")
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        lastSearchDiagnostics["Cinemeta"] = "Failed: ${e.message}"
         Log.d(SEARCH_TAG, "cinemeta: failed for '$query': ${e.message}")
         emptyList()
     }
 
-    /**
-     * One extension, hard-bounded. Plugin search already falls back to the built-in scraper when it
-     * returns nothing; if the plugin itself hangs (e.g. first-time download), the scraper gets its own
-     * bounded attempt so the provider still contributes results.
-     */
     private suspend fun searchExtensionSafe(ext: ExtensionInfo, query: String): List<Media> {
         val started = System.currentTimeMillis()
         val results = try {
             withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) { searchExtension(ext, query) }
                 ?: run {
-                    Log.d(SEARCH_TAG, "${ext.id}: primary search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms, trying scraper fallback")
-                    if (ext.kind == ExtensionKind.PLUGIN_CS3) {
-                        withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) { fallbackScraperSearch(ext.id, query) }.orEmpty()
-                    } else emptyList()
+                    Log.d(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms, trying scraper fallback")
+                    if (ext.kind == ExtensionKind.PLUGIN_CS3 && normalizedId(ext.id) in scraperToExtension) {
+                        val fb = withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) { fallbackScraperSearch(ext.id, query) }.orEmpty()
+                        lastSearchDiagnostics[ext.source] = if (fb.isNotEmpty()) "Fallback after timeout (${fb.size})" else "Failed: Timed out"
+                        fb
+                    } else {
+                        lastSearchDiagnostics[ext.source] = "Failed: Timed out"
+                        emptyList()
+                    }
                 }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            lastSearchDiagnostics[ext.source] = "Failed: ${e.message}"
             Log.d(SEARCH_TAG, "${ext.id}: search failed: ${e.message}")
             emptyList()
         }
@@ -410,45 +456,24 @@ class CatalogRepository(
         return results
     }
 
-    // Missing methods for DetailScreen
+    /** Load full details & seasons via CloudStream .cs3 `load()` first, falling back to Cinemeta/LeoScrapers. */
     suspend fun loadEpisodes(media: Media): List<Season> {
         if (media.seasons.isNotEmpty()) return media.seasons
 
         val providerId = media.providerId?.takeIf { it.isNotBlank() }
         val extension = if (providerId != null) store.extensionById(providerId) else null
 
-        if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
+        if (extension?.kind == ExtensionKind.PLUGIN_CS3 && !media.providerItemId.isNullOrBlank()) {
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
-                val pluginSeasons = withContext(Dispatchers.IO) {
-                    runCatching<List<Season>> {
-                        val providerItemId = media.providerItemId?.split('|', limit = 2)
-                        val type = providerItemId?.get(0) ?: "series"
-                        val id = providerItemId?.get(1) ?: media.providerItemId.orEmpty()
-                        val result = plugin.getCatalog(type, id, mapOf("meta" to "true"))
-                        val seasonsMap = mutableMapOf<Int, MutableList<Episode>>()
-                        for (meta in result.metas) {
-                            val seasonNum = meta.releaseInfo?.let { parseYear(it) } ?: 1
-                            val epNum = meta.runtime?.let { parseDurationMinutes(it) } ?: 1
-                            val ep = Episode(
-                                id = "plugin:${extension.id}:$type:${meta.id}:s${seasonNum}e$epNum",
-                                episodeNumber = epNum,
-                                seasonNumber = seasonNum,
-                                title = meta.name.ifBlank { "Episode $epNum" },
-                                data = "${type}|${meta.id}|$epNum"
-                            )
-                            seasonsMap.getOrPut(seasonNum) { mutableListOf() }.add(ep)
-                        }
-                        if (seasonsMap.isNotEmpty()) {
-                            seasonsMap.map { (sNum, eps) ->
-                                Season(seasonNumber = sNum, title = "Season $sNum", episodes = eps.sortedBy { it.episodeNumber })
-                            }.sortedBy { it.seasonNumber }
-                        } else emptyList()
-                    }.getOrDefault(emptyList())
+                val details = withContext(Dispatchers.IO) {
+                    runCatching { plugin.loadDetails(media.providerItemId) }
+                        .onFailure { err -> Log.w("LEOVONIX_Detail", "loadDetails failed on ${extension.id}: ${err.message}") }
+                        .getOrNull()
                 }
-                if (pluginSeasons.isNotEmpty()) {
-                    MediaRegistry.updateSeasons(media.id, pluginSeasons)
-                    return pluginSeasons
+                if (details != null && details.seasons.isNotEmpty()) {
+                    MediaRegistry.updateSeasons(media.id, details.seasons)
+                    return details.seasons
                 }
             }
         }
@@ -462,6 +487,17 @@ class CatalogRepository(
         }
 
         return fallbackScraperEpisodes(media)
+    }
+
+    suspend fun loadRichDetails(media: Media): PluginLoader.PluginLoadedDetails? {
+        val providerId = media.providerId?.takeIf { it.isNotBlank() } ?: return null
+        val extension = store.extensionById(providerId) ?: return null
+        if (extension.kind != ExtensionKind.PLUGIN_CS3) return null
+        val rawUrl = media.providerItemId ?: return null
+        val plugin = store.pluginLoader.loadPlugin(extension) ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching { plugin.loadDetails(rawUrl) }.getOrNull()
+        }
     }
 
     private suspend fun fallbackScraperEpisodes(media: Media): List<Season> {
@@ -487,32 +523,9 @@ class CatalogRepository(
         val existing = media.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.episodes.orEmpty()
         if (existing.isNotEmpty()) return existing
 
-        val providerId = media.providerId?.takeIf { it.isNotBlank() }
-        val extension = if (providerId != null) store.extensionById(providerId) else null
-
-        if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
-            val plugin = store.pluginLoader.loadPlugin(extension)
-            if (plugin != null) {
-                val pluginEps = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val providerItemId = media.providerItemId?.split('|', limit = 2)
-                        val type = providerItemId?.get(0) ?: "series"
-                        val id = providerItemId?.get(1) ?: media.providerItemId.orEmpty()
-                        val result = plugin.getCatalog(type, id, mapOf("season" to seasonNumber.toString()))
-                        result.metas.map { meta ->
-                            val epNum = meta.runtime?.let { parseDurationMinutes(it) } ?: 1
-                            Episode(
-                                id = "plugin:${extension.id}:$type:${meta.id}:s${seasonNumber}e$epNum",
-                                episodeNumber = epNum,
-                                seasonNumber = seasonNumber,
-                                title = meta.name.ifBlank { "Episode $epNum" },
-                                data = "${type}|${meta.id}|$epNum"
-                            )
-                        }.sortedBy { it.episodeNumber }
-                    }.getOrDefault(emptyList())
-                }
-                if (pluginEps.isNotEmpty()) return pluginEps
-            }
+        val loadedSeasons = loadEpisodes(media)
+        loadedSeasons.firstOrNull { it.seasonNumber == seasonNumber }?.episodes?.takeIf { it.isNotEmpty() }?.let {
+            return it
         }
 
         if (media.providerId == "hindmoviez" && !media.providerItemId.isNullOrBlank()) {
@@ -521,73 +534,222 @@ class CatalogRepository(
         return emptyList()
     }
 
-    suspend fun resolve(media: Media, preferredQuality: String = "1080p"): String? {
-        val qualityKey = if (preferredQuality == "Auto" || preferredQuality.isBlank()) "1080p" else preferredQuality
+    /**
+     * Multi-candidate resolver returning ranked StreamCandidates + SubtitleCandidates + provider diagnostics.
+     */
+    suspend fun resolveStreams(media: Media, preferredQuality: String = "Auto"): ResolvedStreams {
+        val qualityKey = if (preferredQuality == "Auto" || preferredQuality.isBlank()) "Auto" else preferredQuality
 
-        MediaRegistry.getQualityStreams(media.id)?.get(qualityKey)?.let { return it }
+        MediaRegistry.getResolvedStreams(media.id, qualityKey)?.takeIf { it.candidates.isNotEmpty() }?.let {
+            return it
+        }
 
-        if (preferredQuality == "Auto" && media.videoUrl.isNotBlank() && !media.videoUrl.startsWith("http://temp", true)) {
-            return media.videoUrl
+        if (qualityKey == "Auto" &&
+            media.videoUrl.isNotBlank() &&
+            !media.videoUrl.startsWith("http://temp", true) &&
+            media.providerId != "youtube"
+        ) {
+            return ResolvedStreams(
+                candidates = listOf(
+                    StreamCandidate(
+                        url = media.videoUrl,
+                        name = media.source,
+                        source = media.source,
+                        kind = inferKind(media.videoUrl)
+                    )
+                ),
+                providerUsed = media.source
+            )
         }
 
         val providerId = media.providerId?.takeIf { it.isNotBlank() }
         val extension = if (providerId != null) store.extensionById(providerId) else null
+        val errors = mutableListOf<String>()
+
+        if (extension?.kind == ExtensionKind.INTERNET_ARCHIVE) {
+            val url = runCatching { InternetArchiveProvider.resolve(media) }.getOrNull()
+            if (!url.isNullOrBlank()) {
+                return cacheResolvedStreams(
+                    media,
+                    qualityKey,
+                    ResolvedStreams(
+                        candidates = listOf(StreamCandidate(url = url, name = "Internet Archive", source = "Internet Archive")),
+                        providerUsed = "Internet Archive"
+                    )
+                )
+            }
+        }
+
+        if (extension?.kind == ExtensionKind.STREMIO) {
+            val url = runCatching { StremioProvider.resolve(extension, media) }.getOrNull()
+            if (!url.isNullOrBlank()) {
+                return cacheResolvedStreams(
+                    media,
+                    qualityKey,
+                    ResolvedStreams(
+                        candidates = listOf(StreamCandidate(url = url, name = extension.name, source = extension.source, kind = inferKind(url))),
+                        providerUsed = extension.source
+                    )
+                )
+            }
+        }
 
         if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
-                val pluginUrl = withContext(Dispatchers.IO) {
+                val resolved = withContext(Dispatchers.IO) {
                     runCatching {
-                        val providerItemId = media.providerItemId?.split('|', limit = 2)
-                        val type = providerItemId?.get(0) ?: "movie"
-                        val id = providerItemId?.get(1) ?: media.providerItemId.orEmpty()
-                        val result = plugin.getStreams(type, id)
-                        val stream = result.streams
-                            .firstOrNull { it.quality?.equals(qualityKey, ignoreCase = true) == true }
-                            ?: result.streams.firstOrNull { it.quality == "1080p" }
-                            ?: result.streams.firstOrNull()
-                        stream?.url?.let { url ->
-                            MediaRegistry.updateVideoUrl(media.id, url)
-                            val qMap = MediaRegistry.getQualityStreams(media.id)?.toMutableMap() ?: mutableMapOf()
-                            qMap[qualityKey] = url
-                            MediaRegistry.putQualityStreams(media.id, qMap)
-                            url
-                        }
+                        val target = media.providerItemId?.takeIf { it.isNotBlank() } ?: media.videoUrl
+                        plugin.loadStreams(target, preferredQuality)
+                    }.onFailure { err ->
+                        errors += "${extension.name} (.cs3): ${err.message}"
+                        Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams error: ${err.message}")
                     }.getOrNull()
                 }
-                if (!pluginUrl.isNullOrBlank()) return pluginUrl
-                // Plugin returned no streams: fall through to the cross-source fallback instead of failing.
-                Log.d("LEOVONIX_Resolve", "Plugin ${extension.id} returned no streams for '${media.title}', trying fallback")
+                if (resolved != null && resolved.candidates.isNotEmpty()) {
+                    return cacheResolvedStreams(media, qualityKey, resolved)
+                }
+                if (resolved != null) errors += resolved.errors
+            } else {
+                store.pluginLoader.lastError(extension.id)?.let { errors += "${extension.name}: $it" }
             }
         }
 
-        return fallbackResolve(media, qualityKey)
+        // Fall back to direct YouTube extractor if item is YouTube
+        if (normalizedId(providerId) == "youtube" ||
+            media.id.startsWith("yt:") ||
+            media.videoUrl.contains("youtube.com", true) ||
+            media.videoUrl.contains("youtu.be", true)
+        ) {
+            val ytUrl = media.videoUrl.ifBlank {
+                val vid = media.providerItemId?.takeIf { it.isNotBlank() } ?: media.id.removePrefix("yt:")
+                if (vid.startsWith("http")) vid else "https://www.youtube.com/watch?v=$vid"
+            }
+            val ytResolved = extractViaBuiltInExtractors(ytUrl, "YouTube", preferredQuality)
+            if (ytResolved.candidates.isNotEmpty()) {
+                return cacheResolvedStreams(media, qualityKey, ytResolved)
+            }
+        }
+
+        return fallbackResolveStreams(media, qualityKey, errors)
+    }
+
+    suspend fun resolve(media: Media, preferredQuality: String = "1080p"): String? {
+        return resolveStreams(media, preferredQuality).candidates.firstOrNull()?.url
+    }
+
+    private suspend fun extractViaBuiltInExtractors(
+        url: String,
+        sourceName: String,
+        preferredQuality: String
+    ): ResolvedStreams {
+        val subs = java.util.Collections.synchronizedList(mutableListOf<SubtitleCandidate>())
+        val links = java.util.Collections.synchronizedList(mutableListOf<StreamCandidate>())
+        withContext(Dispatchers.IO) {
+            runCatching {
+                com.lagradost.cloudstream3.utils.loadExtractor(
+                    url = url,
+                    referer = null,
+                    subtitleCallback = { s ->
+                        if (s.url.isNotBlank()) subs.add(SubtitleCandidate(s.lang, s.url, s.headers.orEmpty()))
+                    },
+                    callback = { link ->
+                        if (link.url.isNotBlank()) links.add(PluginLoader.extractorLinkToCandidate(link, sourceName))
+                    }
+                )
+            }
+        }
+        return ResolvedStreams(
+            candidates = PluginLoader.rankCandidates(links.toList(), preferredQuality),
+            subtitles = subs.distinctBy { it.url },
+            providerUsed = sourceName
+        )
     }
 
     /** Scraper providers that expose a direct `resolveStream(link, quality)` implementation. Order = fallback priority. */
     private val directResolverIds = listOf("hindmoviez", "hdhub4u", "vegamovies", "bollyflix", "moviesmod", "moviesdrive", "netflixmirror", "hianime")
 
-    private suspend fun fallbackResolve(media: Media, qualityKey: String): String? {
+    private suspend fun fallbackResolveStreams(
+        media: Media,
+        qualityKey: String,
+        priorErrors: MutableList<String> = mutableListOf()
+    ): ResolvedStreams {
         val providerId = normalizedId(media.providerId)
-        val targetLink = media.providerItemId?.takeIf { it.isNotBlank() }
+        val rawItemId = media.providerItemId?.takeIf { it.isNotBlank() }
+        val targetLink = rawItemId?.removePrefix(PluginLoader.PREFIX_URL)?.removePrefix(PluginLoader.PREFIX_EP_DATA)
             ?: media.videoUrl.takeIf { it.isNotBlank() }
+        val effectiveQuality = if (qualityKey == "Auto") "1080p" else qualityKey
 
-        // Step 1: the media's own provider.
+        // Step 1: own fallback scraper
         val primaryUrl: String? = when {
             providerId == "cinemeta" -> cinemetaStream(media.providerItemId)
-            targetLink != null && providerId in directResolverIds -> resolveVia(providerId, targetLink, qualityKey)
+            targetLink != null && providerId in directResolverIds -> resolveVia(providerId, targetLink, effectiveQuality)
             else -> null
         }
-        if (!primaryUrl.isNullOrBlank()) return cacheResolved(media, qualityKey, primaryUrl)
+        if (!primaryUrl.isNullOrBlank()) {
+            return cacheResolvedStreams(
+                media,
+                qualityKey,
+                ResolvedStreams(
+                    candidates = listOf(StreamCandidate(url = primaryUrl, name = media.source, source = media.source, kind = inferKind(primaryUrl))),
+                    providerUsed = "${media.source} (fallback)",
+                    errors = priorErrors
+                )
+            )
+        }
 
-        // Step 2: cross-source fallback — search every other provider by normalized title + year,
-        // pick the best confident match from each, then try to resolve them in priority order.
+        // Step 2: cross-source fallback across enabled extensions (.cs3 plugins first, then direct scrapers)
         val searchTitle = cleanSearchTitle(media.title)
         if (searchTitle.isNotBlank()) {
-            val enabled = store.remoteExtensions.map { normalizedId(it.id) }.toSet()
-            // HindMoviez stays a last resort even when not enabled (pre-regression behaviour).
+            val enabledExtensions = store.remoteExtensions.filter { !sameId(it.id, providerId) }
+            val targetSeason = media.seasonNumber
+            val targetEpisode = media.episodeNumber
+
+            // Try loaded/enabled primary .cs3 plugins in parallel for confident title matches
+            val cs3Candidates = supervisorScope {
+                enabledExtensions
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 }
+                    .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
+                    .take(8)
+                    .map { ext ->
+                        async {
+                            ext to withTimeoutOrNull(10_000L) {
+                                val plugin = store.pluginLoader.loadPlugin(ext) ?: return@withTimeoutOrNull null
+                                val sr = runCatching { plugin.search(searchTitle, null) }.getOrNull()?.metas.orEmpty()
+                                val mapped = sr.map { metaToMedia(it, ext) }
+                                bestMatchFromList(mapped, searchTitle, media.year)
+                            }
+                        }
+                    }.awaitAll()
+            }
+
+            for ((ext, matchedMedia) in cs3Candidates) {
+                val candidate = matchedMedia ?: continue
+                val plugin = store.pluginLoader.loadPlugin(ext) ?: continue
+                var epTarget = candidate.providerItemId ?: continue
+                if (targetSeason != null && targetEpisode != null) {
+                    val details = withTimeoutOrNull(8_000L) { runCatching { plugin.loadDetails(epTarget) }.getOrNull() }
+                    val matchedSeason = details?.seasons?.firstOrNull { it.seasonNumber == targetSeason }
+                        ?: details?.seasons?.firstOrNull()
+                    val matchedEp = matchedSeason?.episodes?.firstOrNull { it.episodeNumber == targetEpisode }
+                        ?: matchedSeason?.episodes?.getOrNull((targetEpisode - 1).coerceAtLeast(0))
+                    if (matchedEp != null && matchedEp.data.isNotBlank()) {
+                        epTarget = matchedEp.data
+                    }
+                }
+                val resolved = withTimeoutOrNull(18_000L) {
+                    runCatching { plugin.loadStreams(epTarget, qualityKey) }.getOrNull()
+                }
+                if (resolved != null && resolved.candidates.isNotEmpty()) {
+                    Log.i("LEOVONIX_Resolve", "Cross-source .cs3 fallback: '${media.title}' resolved via ${ext.name}")
+                    return cacheResolvedStreams(media, qualityKey, resolved)
+                }
+            }
+
+            // Fallback across built-in LeoScrapers
+            val enabledIds = store.remoteExtensions.map { normalizedId(it.id) }.toSet()
             val candidateProviders = directResolverIds.filter { pid ->
-                pid != providerId && (pid in enabled || pid == "hindmoviez")
+                pid != providerId && (pid in enabledIds || pid == "hindmoviez")
             }
 
             val matches: List<Pair<String, Media?>> = supervisorScope {
@@ -595,9 +757,6 @@ class CatalogRepository(
                     async { pid to withTimeoutOrNull(9_000) { bestCrossSourceMatch(pid, searchTitle, media.year) } }
                 }.awaitAll()
             }
-
-            val targetSeason = media.seasonNumber
-            val targetEpisode = media.episodeNumber
 
             for ((pid, candidate) in matches) {
                 val link = candidate?.providerItemId?.takeIf { it.isNotBlank() } ?: continue
@@ -613,22 +772,84 @@ class CatalogRepository(
                         ?: matchedEps.getOrNull((targetEpisode - 1).coerceAtLeast(0))
                     epDataLink = matchedEp?.data?.takeIf { it.isNotBlank() }
                 }
-                val url = withTimeoutOrNull(18_000) { resolveVia(pid, epDataLink ?: link, qualityKey) }
+                val url = withTimeoutOrNull(18_000) { resolveVia(pid, epDataLink ?: link, effectiveQuality) }
                 if (!url.isNullOrBlank()) {
-                    Log.i("LEOVONIX_Resolve", "Cross-source fallback: '${media.title}' (${media.year}) resolved via $pid")
-                    return cacheResolved(media, qualityKey, url)
+                    Log.i("LEOVONIX_Resolve", "Cross-source scraper fallback: '${media.title}' (${media.year}) resolved via $pid")
+                    return cacheResolvedStreams(
+                        media,
+                        qualityKey,
+                        ResolvedStreams(
+                            candidates = listOf(StreamCandidate(url = url, name = pid, source = pid, kind = inferKind(url))),
+                            providerUsed = "$pid (fallback)",
+                            errors = priorErrors
+                        )
+                    )
                 }
             }
         }
 
-        // Step 3: Cinemeta, only when we actually hold an IMDb id (plugin ids look like "movie|tt1234567").
+        // Step 3: Cinemeta IMDb id stream
         if (providerId != "cinemeta") {
             val imdbId = media.providerItemId?.let { IMDB_ID_REGEX.find(it)?.value }
-            cinemetaStream(imdbId)?.let { return cacheResolved(media, qualityKey, it) }
+            cinemetaStream(imdbId)?.let { url ->
+                return cacheResolvedStreams(
+                    media,
+                    qualityKey,
+                    ResolvedStreams(
+                        candidates = listOf(StreamCandidate(url = url, name = "Cinemeta", source = "Cinemeta", kind = inferKind(url))),
+                        providerUsed = "Cinemeta",
+                        errors = priorErrors
+                    )
+                )
+            }
         }
 
-        Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source")
-        return null
+        Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
+        return ResolvedStreams(candidates = emptyList(), errors = priorErrors)
+    }
+
+    private fun inferKind(url: String): StreamKind = when {
+        url.contains(".m3u8", true) -> StreamKind.M3U8
+        url.contains(".mpd", true) -> StreamKind.DASH
+        else -> StreamKind.VIDEO
+    }
+
+    private fun cacheResolvedStreams(media: Media, qualityKey: String, resolved: ResolvedStreams): ResolvedStreams {
+        resolved.candidates.forEach { cand ->
+            if (cand.url.isNotBlank()) {
+                val hdrs = mutableMapOf<String, String>()
+                if (cand.referer.isNotBlank()) {
+                    hdrs["Referer"] = cand.referer
+                    runCatching {
+                        val u = java.net.URI(cand.referer)
+                        hdrs["Origin"] = "${u.scheme}://${u.host}"
+                    }
+                }
+                cand.headers.forEach { (k, v) -> if (v.isNotBlank()) hdrs[k] = v }
+                if (hdrs.isNotEmpty()) {
+                    MediaRegistry.putStreamHeaders(cand.url, hdrs)
+                }
+            }
+        }
+        resolved.candidates.firstOrNull()?.url?.let { firstUrl ->
+            cacheResolved(media, qualityKey, firstUrl)
+        }
+        MediaRegistry.putResolvedStreams(media.id, qualityKey, resolved)
+        return resolved
+    }
+
+    private fun bestMatchFromList(results: List<Media>, title: String, year: Int): Media? {
+        if (results.isEmpty()) return null
+        val wanted = titleKey(title)
+        if (wanted.isEmpty()) return null
+        return results
+            .asSequence()
+            .filter { !it.providerItemId.isNullOrBlank() }
+            .filter { year <= 0 || it.year <= 0 || it.year == year }
+            .map { it to titleMatchScore(wanted, titleKey(cleanSearchTitle(it.title))) }
+            .filter { (_, score) -> score >= 85 }
+            .maxByOrNull { (m, score) -> score + if (year > 0 && m.year == year) 10 else 0 }
+            ?.first
     }
 
     /** Plain suspend dispatch — avoids storing suspend lambdas in generic collections (the original compile error). */
@@ -795,7 +1016,7 @@ class CatalogRepository(
 
         private const val SEARCH_TAG = "LEOVONIX_Search"
         private const val CINEMETA_TIMEOUT_MS = 8_000L
-        private const val PROVIDER_SEARCH_TIMEOUT_MS = 12_000L
+        private const val PROVIDER_SEARCH_TIMEOUT_MS = 20_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
 
         private val LEADING_NOISE_REGEX = Regex("""^\s*(?i:(?:free\s+)?download|watch(?:\s+online)?)\s+(?i:now\s+)?""")

@@ -19,6 +19,8 @@ import com.leovonix.app.ui.LeoVoniXTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Network.initCloudStreamClients(applicationContext)
+        com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this)
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
                 .components {

@@ -496,13 +496,15 @@ LaunchedEffect(query) {
                 }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     streamComplete = true
-                    sourceStatus = if (collected.isEmpty()) {
-                        "0 results — sources queried: ${catalog.activeExtensionCount}, returned 0 items"
-                    } else null
+                    remoteLoading = false
+                    sourceStatus = catalog.lastDiagnosticSummary()
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     remoteError = "Search failed: ${e.message}"
+                    sourceStatus = catalog.lastDiagnosticSummary()
                     remoteLoading = false
                     streamComplete = true
                 }
@@ -591,6 +593,13 @@ LaunchedEffect(query) {
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
                 )
+            } else if (streamComplete && query.trim().length >= 2 && !sourceStatus.isNullOrBlank()) {
+                Text(
+                    text = sourceStatus!!,
+                    color = if (sourceStatus!!.contains("Errors:")) NeonMagenta.copy(alpha = 0.85f) else TextSecondary.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 2.dp)
+                )
             }
 
             if (query.trim().length < 2) {
@@ -635,7 +644,7 @@ LaunchedEffect(query) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = status,
-                            color = TextSecondary.copy(alpha = 0.7f),
+                            color = TextSecondary.copy(alpha = 0.75f),
                             style = MaterialTheme.typography.labelSmall,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = AppPadding)
@@ -1911,17 +1920,25 @@ private fun ExtensionDetailScreen(
         
         currentSearchJob = searchScope.launch {
             try {
-                val results = withTimeoutOrNull(5000) {
-                    runCatching { catalog.searchExtension(extension, trimmed) }.getOrDefault(emptyList())
-                } ?: emptyList()
-                
+                val results = withTimeoutOrNull(20_000L) {
+                    catalog.searchExtension(extension, trimmed)
+                }
+
+                val diagnosticError = if (results == null) {
+                    "${extension.name} timed out after 20s"
+                } else if (results.isEmpty()) {
+                    catalog.lastSearchDiagnostics[extension.source]
+                        ?.takeIf { it.startsWith("Failed") }
+                        ?: catalog.lastPluginError(extension.id)
+                } else null
+
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    searchResults = results.filter { !it.posterUrl.contains("picsum.photos") }
+                    searchResults = results.orEmpty().filter { !it.posterUrl.contains("picsum.photos") }
                     searchLoading = false
-                    searchError = null
+                    searchError = diagnosticError
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // Search was cancelled, ignore
+                throw e
             } catch (e: Exception) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     searchError = "Search failed: ${e.message}"
@@ -2225,9 +2242,18 @@ private fun DetailScreen(
     val isSeriesItem = media.isSeries || media.title.contains("Season", true) || media.title.contains("Series", true) || seasons.isNotEmpty()
 
     LaunchedEffect(media.id) {
-        if (isSeriesItem && (seasons.isEmpty() || seasons.all { it.episodes.isEmpty() })) {
+        val isCs3Url = media.providerItemId?.startsWith(com.leovonix.app.data.PluginLoader.PREFIX_URL) == true
+        if ((isSeriesItem || isCs3Url) && (seasons.isEmpty() || seasons.all { it.episodes.isEmpty() })) {
             episodesLoading = true
-            val loaded = runCatching { catalog.loadEpisodes(media) }.getOrDefault(emptyList())
+            val rich = if (isCs3Url) runCatching { catalog.loadRichDetails(media) }.getOrNull() else null
+            val loaded = if (rich != null && rich.seasons.isNotEmpty()) {
+                MediaRegistry.updateSeasons(media.id, rich.seasons)
+                rich.seasons
+            } else if (isSeriesItem) {
+                runCatching { catalog.loadEpisodes(media) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
             seasons = loaded
             if (loaded.isNotEmpty()) {
                 selectedSeasonNum = loaded.first().seasonNumber

@@ -5,6 +5,10 @@ import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.net.URI
 
+
+/** Matches hubcloud / vcloud / hubdrive host links on a download page (host-anchored, not a loose substring). */
+private val HUB_LINK_REGEX = Regex("""https?://(?:[a-z0-9-]+\.)*(?:hubcloud|vcloud|hubdrive)\.[a-z]+/(?:drive|file|packs)/[a-zA-Z0-9]+""")
+
 object HindMoviezScraper {
     var domain = "https://v5.hindmovie.im"
     // Fallback domains: https://hindmoviez.org, https://hindmoviez.pro, https://v4.hindmovie.im
@@ -397,11 +401,23 @@ object HDHub4uScraper {
 
             if (chosenUrl == null) return@runCatching null
 
-            val cloudHtml = Network.getText(chosenUrl, mapOf("Referer" to "https://hubdrive.blog/"))
+            resolveCloudLink(chosenUrl, "https://hubdrive.blog/")
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves a hubcloud / vcloud "drive" page -> gamerxyt -> direct file URL.
+     * Shared by Bollyflix, Moviesmod and MoviesDrive, which use the same hosting chain.
+     * HTTP 301/302 hops are followed by Network's OkHttp client with Referer/User-Agent preserved.
+     */
+    suspend fun resolveCloudLink(cloudUrl: String, referer: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val cloudHtml = Network.getText(cloudUrl, mapOf("Referer" to referer))
             val gamerUrl = Regex("""https?://gamerxyt\.com/hubcloud\.php\?[^"'\s<>]+""").find(cloudHtml)?.value
+                ?.replace("&amp;", "&")
                 ?: return@runCatching null
 
-            val gamerHtml = Network.getText(gamerUrl, mapOf("Referer" to chosenUrl))
+            val gamerHtml = Network.getText(gamerUrl, mapOf("Referer" to cloudUrl))
 
             val r2Link = Regex("""https?://[^"'\s<>]+\.r2\.cloudflarestorage\.com/[^"'\s<>]+""").find(gamerHtml)?.value
             if (r2Link != null) {
@@ -1097,23 +1113,25 @@ object BollyflixScraper {
 
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
-            // Follow the same host-redirect chain used by HDHub4u/Bollyflix-style download pages:
-            // download page -> hubcloud/vcloud -> gamer/gdshine -> direct stream
+            // download page -> hubcloud/vcloud -> gamerxyt -> direct stream
             val html = Network.getText(pageUrl, mapOf("Referer" to domain))
-            val vcloud = Regex("""https?://[^\s"'<>]*vcloud[^\s"'<>]*""").find(html)?.value
-                ?: Regex("""https?://[^\s"'<>]*hubcloud[^\s"'<>]*""").find(html)?.value
-            if (vcloud != null) {
-                return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+            // 1) hubcloud / vcloud / hubdrive chain via the HDHub4u resolver; fall through on failure
+            if (HUB_LINK_REGEX.containsMatchIn(html)) {
+                HDHub4uScraper.resolveStream(pageUrl, preferredQuality)?.let { return@runCatching it }
             }
-            // Direct video file links (mp4, mkv, m3u8)
+            // 1b) vcloud / hubcloud drive link on the page itself (HDHub4u's resolver doesn't know vcloud)
+            Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(html)?.value
+                ?.let { cloud -> HDHub4uScraper.resolveCloudLink(cloud, pageUrl) }
+                ?.let { return@runCatching it }
+            // 2) Direct video file links (mp4, mkv, m3u8)
             val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
-            if (direct != null) return@runCatching direct
-            // hubdrive pattern
-            val hubdrive = Regex("""https?://hubdrive\.blog/file/\d+""").find(html)?.value
+            if (direct != null) return@runCatching direct.replace("&amp;", "&")
+            // 3) hubdrive file page -> hubcloud drive page -> direct
+            val hubdrive = Regex("""https?://hubdrive\.[a-z]+/file/\d+""").find(html)?.value
             if (hubdrive != null) {
                 val driveHtml = Network.getText(hubdrive, mapOf("Referer" to pageUrl))
-                val cloud = Regex("""https?://hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
-                if (cloud != null) return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+                val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
+                if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
             null
         }.getOrNull()
@@ -1186,20 +1204,24 @@ object MoviesDriveScraper {
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
             val html = Network.getText(pageUrl, mapOf("Referer" to domain))
-            // hubdrive / hubcloud / vcloud redirect chain
-            val vcloud = Regex("""https?://[^\s"'<>]*vcloud[^\s"'<>]*""").find(html)?.value
-                ?: Regex("""https?://[^\s"'<>]*hubcloud[^\s"'<>]*""").find(html)?.value
-            if (vcloud != null) {
-                return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+            // 1) hubcloud / vcloud / hubdrive chain via the HDHub4u resolver; fall through on failure
+            if (HUB_LINK_REGEX.containsMatchIn(html)) {
+                HDHub4uScraper.resolveStream(pageUrl, preferredQuality)?.let { return@runCatching it }
             }
-            val hubdrive = Regex("""https?://hubdrive\.blog/file/\d+""").find(html)?.value
+            // 1b) vcloud / hubcloud drive link on the page itself (HDHub4u's resolver doesn't know vcloud)
+            Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(html)?.value
+                ?.let { cloud -> HDHub4uScraper.resolveCloudLink(cloud, pageUrl) }
+                ?.let { return@runCatching it }
+            // 2) Direct video file links (mp4, mkv, m3u8)
+            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
+            if (direct != null) return@runCatching direct.replace("&amp;", "&")
+            // 3) hubdrive file page -> hubcloud drive page -> direct
+            val hubdrive = Regex("""https?://hubdrive\.[a-z]+/file/\d+""").find(html)?.value
             if (hubdrive != null) {
                 val driveHtml = Network.getText(hubdrive, mapOf("Referer" to pageUrl))
-                val cloud = Regex("""https?://hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
-                if (cloud != null) return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+                val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
+                if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
-            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
-            if (direct != null) return@runCatching direct
             null
         }.getOrNull()
     }
@@ -1271,22 +1293,24 @@ object MoviesmodScraper {
     suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
         runCatching {
             val html = Network.getText(pageUrl, mapOf("Referer" to domain))
-            // hubcloud / vcloud redirect chain (same as HDHub4u/Bollyflix)
-            val vcloud = Regex("""https?://[^\s"'<>]*vcloud[^\s"'<>]*""").find(html)?.value
-                ?: Regex("""https?://[^\s"'<>]*hubcloud[^\s"'<>]*""").find(html)?.value
-            if (vcloud != null) {
-                return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+            // 1) hubcloud / vcloud / hubdrive chain via the HDHub4u resolver; fall through on failure
+            if (HUB_LINK_REGEX.containsMatchIn(html)) {
+                HDHub4uScraper.resolveStream(pageUrl, preferredQuality)?.let { return@runCatching it }
             }
-            // hubdrive pattern
-            val hubdrive = Regex("""https?://hubdrive\.blog/file/\d+""").find(html)?.value
+            // 1b) vcloud / hubcloud drive link on the page itself (HDHub4u's resolver doesn't know vcloud)
+            Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(html)?.value
+                ?.let { cloud -> HDHub4uScraper.resolveCloudLink(cloud, pageUrl) }
+                ?.let { return@runCatching it }
+            // 2) Direct video file links (mp4, mkv, m3u8)
+            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
+            if (direct != null) return@runCatching direct.replace("&amp;", "&")
+            // 3) hubdrive file page -> hubcloud drive page -> direct
+            val hubdrive = Regex("""https?://hubdrive\.[a-z]+/file/\d+""").find(html)?.value
             if (hubdrive != null) {
                 val driveHtml = Network.getText(hubdrive, mapOf("Referer" to pageUrl))
-                val cloud = Regex("""https?://hubcloud\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
-                if (cloud != null) return@runCatching HDHub4uScraper.resolveStream(pageUrl, preferredQuality)
+                val cloud = Regex("""https?://(?:hubcloud|vcloud)\.[a-z]+/drive/[a-zA-Z0-9]+""").find(driveHtml)?.value
+                if (cloud != null) HDHub4uScraper.resolveCloudLink(cloud, hubdrive)?.let { return@runCatching it }
             }
-            // Direct video file links (mp4, mkv, m3u8)
-            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
-            if (direct != null) return@runCatching direct
             null
         }.getOrNull()
     }

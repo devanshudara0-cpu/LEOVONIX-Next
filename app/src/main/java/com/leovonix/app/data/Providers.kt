@@ -267,7 +267,8 @@ object StremioProvider {
         val catalogs = manifest.catalogs
             .filter { (it.type == "movie" || it.type == "series" || it.type == "anime") && it.extras.any { extra -> extra.equals("search", true) } }
         val result = mutableListOf<Media>()
-        for (catalog in catalogs.take(4)) {
+        // Query every search-capable catalog; results are deduplicated below, not truncated.
+        for (catalog in catalogs) {
             runCatching {
                 val root = JSONObject(
                     Network.getText("$base/catalog/${catalog.type}/${catalog.id}/search=${encode(trimmed).replace("+", "%20")}.json")

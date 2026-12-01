@@ -130,60 +130,53 @@ fun PlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
-    // Dynamic headers based on media's provider
+    // Dynamic headers based on media's provider (case-insensitive EXACT id match, host-based fallback)
     fun getProviderHeaders(providerId: String, url: String): Map<String, String> {
+        // NOTE: no manual Accept-Encoding — setting it disables transparent gzip in HttpURLConnection,
+        // and ExoPlayer cannot decode "br"-compressed playlists.
         val defaultHeaders = mapOf(
             "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
             "Accept" to "*/*",
-            "Accept-Language" to "en-US,en;q=0.9",
-            "Accept-Encoding" to "gzip, deflate, br"
+            "Accept-Language" to "en-US,en;q=0.9"
         )
-        
-        val referer = when {
-            providerId.contains("hindmoviez") || url.contains("hindmovie") -> "https://v5.hindmovie.im/"
-            providerId.contains("hdhub4u") || url.contains("hdhub4u") -> "https://hdhub4u.hot/"
-            providerId.contains("vegamovies") || url.contains("vegamovies") -> "https://vegamovies.fail/"
-            providerId.contains("bollyflix") || url.contains("bollyflix") -> "https://new1.bollyflix.tours/"
-            providerId.contains("moviesdrive") || url.contains("moviesdrive") -> "https://new5.moviesdrive.cyou/"
-            providerId.contains("moviesmod") || url.contains("moviesmod") -> "https://moviesmod.free/"
-            providerId.contains("cinecity") || url.contains("cinemacity") -> "https://cinemacity.to/"
-            providerId.contains("goojara") || url.contains("goojara") -> "https://www.goojara.to/"
-            providerId.contains("animepahe") || url.contains("animepahe") -> "https://animepahe.ru/"
-            providerId.contains("hianime") || url.contains("hianime") -> "https://hianime.to/"
-            providerId.contains("youtube") -> "https://www.youtube.com/"
-            providerId.contains("netflixmirror") || url.contains("netflixmirror") -> "https://netflixmirror.org/"
-            providerId.contains("torra") || url.contains("torrastream") -> "https://torrastream.com/"
-            providerId.contains("yts") || url.contains("yts.mx") -> "https://yts.mx/"
-            providerId.contains("streamplay") || url.contains("streamplay") -> "https://streamplay.to/"
-            providerId.contains("allmovie") || url.contains("allmovieland") -> "https://allmovieland.com/"
-            providerId.contains("cine") -> "https://v3-cinemeta.strem.io/"
-            else -> ""
-        }
-        
-        val origin = when {
-            providerId.contains("hindmoviez") || url.contains("hindmovie") -> "https://v5.hindmovie.im"
-            providerId.contains("hdhub4u") || url.contains("hdhub4u") -> "https://hdhub4u.hot"
-            providerId.contains("vegamovies") || url.contains("vegamovies") -> "https://vegamovies.fail"
-            providerId.contains("bollyflix") || url.contains("bollyflix") -> "https://new1.bollyflix.tours"
-            providerId.contains("moviesdrive") || url.contains("moviesdrive") -> "https://new5.moviesdrive.cyou"
-            providerId.contains("moviesmod") || url.contains("moviesmod") -> "https://moviesmod.free"
-            providerId.contains("cinecity") || url.contains("cinemacity") -> "https://cinemacity.to"
-            providerId.contains("goojara") || url.contains("goojara") -> "https://www.goojara.to"
-            providerId.contains("animepahe") || url.contains("animepahe") -> "https://animepahe.ru"
-            providerId.contains("hianime") || url.contains("hianime") -> "https://hianime.to"
-            providerId.contains("youtube") -> "https://www.youtube.com"
-            providerId.contains("netflixmirror") || url.contains("netflixmirror") -> "https://netflixmirror.org"
-            providerId.contains("torra") || url.contains("torrastream") -> "https://torrastream.com"
-            providerId.contains("yts") || url.contains("yts.mx") -> "https://yts.mx"
-            providerId.contains("streamplay") || url.contains("streamplay") -> "https://streamplay.to"
-            providerId.contains("allmovie") || url.contains("allmovieland") -> "https://allmovieland.com"
-            providerId.contains("cine") -> "https://v3-cinemeta.strem.io"
-            else -> ""
-        }
-        
+
+        // provider id -> origin (no trailing slash)
+        val originsById = mapOf(
+            "hindmoviez" to "https://v5.hindmovie.im",
+            "hdhub4u" to "https://hdhub4u.hot",
+            "vegamovies" to "https://vegamovies.fail",
+            "bollyflix" to "https://new1.bollyflix.tours",
+            "moviesdrive" to "https://new5.moviesdrive.cyou",
+            "moviesmod" to "https://moviesmod.free",
+            "cinemacity" to "https://cinemacity.to",
+            "goojara" to "https://www.goojara.to",
+            "animepahe" to "https://animepahe.ru",
+            "hianime" to "https://hianime.to",
+            "youtube" to "https://www.youtube.com",
+            "netflixmirror" to "https://netflixmirror.org",
+            "torrastream" to "https://torrastream.com",
+            "yts" to "https://yts.mx",
+            "streamplay" to "https://streamplay.to",
+            "allmovieland" to "https://allmovieland.com",
+            "cinemeta" to "https://v3-cinemeta.strem.io"
+        )
+
+        val origin = originsById.entries.firstOrNull { it.key.equals(providerId.trim(), ignoreCase = true) }?.value
+            ?: run {
+                // Unknown provider id: fall back to matching the URL's host exactly (or as a subdomain).
+                val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
+                originsById.values.firstOrNull { o ->
+                    val oHost = java.net.URI(o).host.lowercase().removePrefix("www.")
+                    host.isNotEmpty() && (host == oHost || host.endsWith(".$oHost"))
+                }
+            }
+            .orEmpty()
+
         val headers = defaultHeaders.toMutableMap()
-        if (referer.isNotBlank()) headers["Referer"] = referer
-        if (origin.isNotBlank()) headers["Origin"] = origin
+        if (origin.isNotBlank()) {
+            headers["Referer"] = "$origin/"
+            headers["Origin"] = origin
+        }
         return headers
     }
 

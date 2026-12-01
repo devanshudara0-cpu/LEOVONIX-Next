@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
 
 class CatalogRepository(
     private val store: ExtensionStore
@@ -37,6 +38,15 @@ class CatalogRepository(
         "youtube",
         "hindmoviez"
     )
+
+    // ---- Provider-ID helpers: case-insensitive EXACT matching, never substring matching ----
+    private fun normalizedId(id: String?): String = id?.trim()?.lowercase().orEmpty()
+
+    private fun sameId(a: String?, b: String?): Boolean =
+        a != null && b != null && a.trim().equals(b.trim(), ignoreCase = true)
+
+    private fun isPrimarySearchExtension(id: String): Boolean =
+        primarySearchExtensions.any { sameId(it, id) }
 
     suspend fun home(extension: ExtensionInfo): List<Media> = when (extension.kind) {
         ExtensionKind.PLUGIN_CS3 -> loadPluginCatalog(extension, "movie", extension.id)
@@ -119,7 +129,7 @@ class CatalogRepository(
         )
     }
 
-    private suspend fun fallbackScraperCatalog(extensionId: String): List<Media> = when (extensionId) {
+    private suspend fun fallbackScraperCatalog(extensionId: String): List<Media> = when (normalizedId(extensionId)) {
         "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList())
         "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
         "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList())
@@ -138,7 +148,7 @@ class CatalogRepository(
         else -> emptyList()
     }
 
-    private suspend fun fallbackScraperSearch(extensionId: String, query: String): List<Media> = when (extensionId) {
+    private suspend fun fallbackScraperSearch(extensionId: String, query: String): List<Media> = when (normalizedId(extensionId)) {
         "hindmoviez" -> runCatching { HindMoviezScraper.search(query) }.getOrDefault(emptyList())
         "hdhub4u" -> runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
         "vegamovies" -> runCatching { VegaMoviesScraper.search(query) }.getOrDefault(emptyList())
@@ -178,8 +188,9 @@ class CatalogRepository(
 
     /** Run only the built-in scrapers whose extensions are currently enabled. */
     private suspend fun runBuiltInScrapers(query: String, enabledIds: Set<String>): List<Media> = supervisorScope {
+        val enabled = enabledIds.map { normalizedId(it) }.toSet()
         val deferred = scraperToExtension.entries
-            .filter { it.value in enabledIds }
+            .filter { normalizedId(it.value) in enabled }
             .map { entry ->
                 async { runScraperSafe(entry.key, { buildInScraper(entry.key, query) }) }
             }
@@ -256,7 +267,7 @@ class CatalogRepository(
 
         // 3. Primary extensions search with timeout (all enabled primary providers)
         val primaryExtensions = store.remoteExtensions
-            .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.any { p -> p.equals(it.id, ignoreCase = true) } && it.enabled }
+            .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && isPrimarySearchExtension(it.id) }
 
         val primaryResults = supervisorScope {
             primaryExtensions.map { ext -> async {
@@ -359,7 +370,7 @@ class CatalogRepository(
             // Primary extensions search (all enabled primary providers)
             supervisorScope {
                 val primaryExtensions = store.remoteExtensions
-                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && primarySearchExtensions.any { p -> p.equals(it.id, ignoreCase = true) } && it.enabled }
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && isPrimarySearchExtension(it.id) }
 
                 val deferred = primaryExtensions.map { extension -> async {
                     val results = runCatching {
@@ -381,7 +392,7 @@ class CatalogRepository(
             // Remaining extensions (non-primary) - optional, slower
             supervisorScope {
                 val remainingExtensions = store.remoteExtensions
-                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && !primarySearchExtensions.any { p -> p.equals(it.id, ignoreCase = true) } && it.enabled }
+                    .filter { it.kind == ExtensionKind.PLUGIN_CS3 && it.enabled && !isPrimarySearchExtension(it.id) }
 
                 val deferred = remainingExtensions.map { extension -> async {
                     val results = runCatching {
@@ -453,7 +464,7 @@ class CatalogRepository(
     }
 
     private suspend fun fallbackScraperEpisodes(media: Media): List<Season> {
-        return when (media.providerId) {
+        return when (normalizedId(media.providerId)) {
             "hindmoviez" -> {
                 if (!media.providerItemId.isNullOrBlank()) {
                     val seasons = HindMoviezScraper.loadEpisodes(media.providerItemId)
@@ -521,7 +532,7 @@ class CatalogRepository(
         if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
-                return withContext(Dispatchers.IO) {
+                val pluginUrl = withContext(Dispatchers.IO) {
                     runCatching {
                         val providerItemId = media.providerItemId?.split('|', limit = 2)
                         val type = providerItemId?.get(0) ?: "movie"
@@ -540,123 +551,144 @@ class CatalogRepository(
                         }
                     }.getOrNull()
                 }
+                if (!pluginUrl.isNullOrBlank()) return pluginUrl
+                // Plugin returned no streams: fall through to the cross-source fallback instead of failing.
+                Log.d("LEOVONIX_Resolve", "Plugin ${extension.id} returned no streams for '${media.title}', trying fallback")
             }
         }
 
         return fallbackResolve(media, qualityKey)
     }
 
-    private suspend fun fallbackResolve(media: Media, qualityKey: String): String? {
-        val targetLink = media.providerItemId?.takeIf { it.isNotBlank() } ?: media.videoUrl
+    /** Scraper providers that expose a direct `resolveStream(link, quality)` implementation. Order = fallback priority. */
+    private val directResolverIds = listOf("hindmoviez", "hdhub4u", "vegamovies", "bollyflix", "moviesmod", "moviesdrive")
 
-        // Step 1: Try the normal provider-specific resolution
-        val primaryUrl = when (media.providerId) {
-            "hindmoviez" -> targetLink?.let { HindMoviezScraper.resolveStream(it, qualityKey) }
-                ?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                }
-            "hdhub4u" -> targetLink?.let { HDHub4uScraper.resolveStream(it, qualityKey) }
-                ?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                }
-            "vegamovies" -> targetLink?.let { VegaMoviesScraper.resolveStream(it, qualityKey) }
-                ?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                }
-            "bollyflix" -> targetLink?.let { BollyflixScraper.resolveStream(it, qualityKey) }
-                ?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                }
-            "moviesmod" -> targetLink?.let { MoviesmodScraper.resolveStream(it, qualityKey) }
-                ?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                }
-            "cinemeta" -> {
-                media.providerItemId?.let { id ->
-                    val cinemetaMeta = cinemetaProvider.getMovieMeta(id) ?: cinemetaProvider.getSeriesMeta(id)
-                    cinemetaMeta?.videoUrl
-                }
-            }
+    private suspend fun fallbackResolve(media: Media, qualityKey: String): String? {
+        val providerId = normalizedId(media.providerId)
+        val targetLink = media.providerItemId?.takeIf { it.isNotBlank() }
+            ?: media.videoUrl.takeIf { it.isNotBlank() }
+
+        // Step 1: the media's own provider.
+        val primaryUrl: String? = when {
+            providerId == "cinemeta" -> cinemetaStream(media.providerItemId)
+            targetLink != null && providerId in directResolverIds -> resolveVia(providerId, targetLink, qualityKey)
             else -> null
         }
+        if (!primaryUrl.isNullOrBlank()) return cacheResolved(media, qualityKey, primaryUrl)
 
-        // If primary provider yielded a URL, use it
-        if (primaryUrl != null && primaryUrl.isNotBlank()) return primaryUrl
+        // Step 2: cross-source fallback — search every other provider by normalized title + year,
+        // pick the best confident match from each, then try to resolve them in priority order.
+        val searchTitle = cleanSearchTitle(media.title)
+        if (searchTitle.isNotBlank()) {
+            val enabled = store.remoteExtensions.map { normalizedId(it.id) }.toSet()
+            // HindMoviez stays a last resort even when not enabled (pre-regression behaviour).
+            val candidateProviders = directResolverIds.filter { pid ->
+                pid != providerId && (pid in enabled || pid == "hindmoviez")
+            }
 
-        // Step 2: Cross-provider auto-fallback — try remaining active providers
-        val enabledIds = store.remoteExtensions.map { it.id }.toSet()
-        val cleanTitle = media.title
-            .substringBefore(":")
-            .substringBefore("-")
-            .substringBefore("Season")
-            .substringBefore("Episode")
-            .replace(Regex("""\b(19\d\d|20\d\d)\b"""), "")
-            .trim()
+            val matches: List<Pair<String, Media?>> = supervisorScope {
+                candidateProviders.map { pid ->
+                    async { pid to withTimeoutOrNull(8_000) { bestCrossSourceMatch(pid, searchTitle, media.year) } }
+                }.awaitAll()
+            }
 
-        // Provider IDs that have resolveStream implementations we can call directly
-        val resolvableProviders: List<Pair<String, suspend (String) -> String?>> = listOf(
-            "hindmoviez" to { link: String -> HindMoviezScraper.resolveStream(link, qualityKey) },
-            "hdhub4u" to { link: String -> HDHub4uScraper.resolveStream(link, qualityKey) },
-            "vegamovies" to { link: String -> VegaMoviesScraper.resolveStream(link, qualityKey) },
-            "bollyflix" to { link: String -> BollyflixScraper.resolveStream(link, qualityKey) },
-            "moviesmod" to { link: String -> MoviesmodScraper.resolveStream(link, qualityKey) },
-            "moviesdrive" to { link: String -> MoviesDriveScraper.resolveStream(link, qualityKey) }
-        )
-
-        for ((pid, resolver) in resolvableProviders) {
-            if (pid == media.providerId) continue
-            if (!enabledIds.contains(pid)) continue
-
-            val link = targetLink ?: runCatching {
-                when (pid) {
-                    "hindmoviez" -> HindMoviezScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    "hdhub4u" -> HDHub4uScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    "vegamovies" -> VegaMoviesScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    "bollyflix" -> BollyflixScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    "moviesmod" -> MoviesmodScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    "moviesdrive" -> MoviesDriveScraper.search(cleanTitle).firstOrNull { !it.providerItemId.isNullOrBlank() }?.providerItemId
-                    else -> null
-                }
-            }.getOrNull() ?: ""
-
-            if (link.isNotBlank()) {
-                resolver(link)?.let { url ->
-                    if (url != null && url.isNotBlank()) {
-                        MediaRegistry.updateVideoUrl(media.id, url)
-                        MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                        return url
-                    }
+            for ((pid, candidate) in matches) {
+                val link = candidate?.providerItemId?.takeIf { it.isNotBlank() } ?: continue
+                val url = withTimeoutOrNull(15_000) { resolveVia(pid, link, qualityKey) }
+                if (!url.isNullOrBlank()) {
+                    Log.i("LEOVONIX_Resolve", "Cross-source fallback: '${media.title}' (${media.year}) resolved via $pid")
+                    return cacheResolved(media, qualityKey, url)
                 }
             }
         }
 
-        // Final fallback: Cinemeta metadata if available
-        if (media.providerId != "cinemeta") {
-            media.providerItemId?.let { id ->
-                val cinemetaMeta = cinemetaProvider.getMovieMeta(id) ?: cinemetaProvider.getSeriesMeta(id)
-                cinemetaMeta?.videoUrl?.also { url ->
-                    MediaRegistry.updateVideoUrl(media.id, url)
-                    MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-                } ?: null
-            }?.let { return it }
+        // Step 3: Cinemeta, only when we actually hold an IMDb id (plugin ids look like "movie|tt1234567").
+        if (providerId != "cinemeta") {
+            val imdbId = media.providerItemId?.let { IMDB_ID_REGEX.find(it)?.value }
+            cinemetaStream(imdbId)?.let { return cacheResolved(media, qualityKey, it) }
         }
 
-        // Final fallback: HindMoviez search on clean title
-        runCatching { HindMoviezScraper.search(cleanTitle) }.getOrDefault(emptyList())
-            .firstOrNull { !it.providerItemId.isNullOrBlank() }
-            ?.providerItemId
-            ?.let { HindMoviezScraper.resolveStream(it, qualityKey) }
-            ?.also { url ->
-                MediaRegistry.updateVideoUrl(media.id, url)
-                MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
-            }
-
+        Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source")
         return null
+    }
+
+    /** Plain suspend dispatch — avoids storing suspend lambdas in generic collections (the original compile error). */
+    private suspend fun resolveVia(providerId: String, link: String, qualityKey: String): String? = try {
+        when (normalizedId(providerId)) {
+            "hindmoviez" -> HindMoviezScraper.resolveStream(link, qualityKey)
+            "hdhub4u" -> HDHub4uScraper.resolveStream(link, qualityKey)
+            "vegamovies" -> VegaMoviesScraper.resolveStream(link, qualityKey)
+            "bollyflix" -> BollyflixScraper.resolveStream(link, qualityKey)
+            "moviesmod" -> MoviesmodScraper.resolveStream(link, qualityKey)
+            "moviesdrive" -> MoviesDriveScraper.resolveStream(link, qualityKey)
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("LEOVONIX_Resolve", "resolveStream failed on $providerId: ${e.message}")
+        null
+    }
+
+    private suspend fun bestCrossSourceMatch(providerId: String, title: String, year: Int): Media? {
+        val results = fallbackScraperSearch(providerId, title)
+        if (results.isEmpty()) return null
+        val wanted = titleKey(title)
+        if (wanted.isEmpty()) return null
+
+        return results
+            .asSequence()
+            .filter { !it.providerItemId.isNullOrBlank() }
+            // Year must agree when both sides know it; unknown (0) on either side is tolerated.
+            .filter { year <= 0 || it.year <= 0 || it.year == year }
+            .map { it to titleMatchScore(wanted, titleKey(cleanSearchTitle(it.title))) }
+            .filter { (_, score) -> score >= 85 }
+            .maxByOrNull { (m, score) -> score + if (year > 0 && m.year == year) 10 else 0 }
+            ?.first
+    }
+
+    private fun titleMatchScore(wanted: String, candidate: String): Int = when {
+        candidate.isEmpty() -> 0
+        candidate == wanted -> 100
+        // Scraper titles often carry suffixes like "hindi1080pwebdl"; a prefix match is still a confident hit.
+        candidate.startsWith(wanted) || wanted.startsWith(candidate) -> 90
+        else -> fuzzyScore(candidate, wanted)
+    }
+
+    /** Normalized comparison key: lowercase, year removed, alphanumerics only. */
+    private fun titleKey(title: String): String = title.lowercase()
+        .replace(YEAR_REGEX, "")
+        .replace(Regex("[^a-z0-9]"), "")
+
+    /** Human-readable search query: strips years, brackets, season/episode markers and subtitle parts. */
+    private fun cleanSearchTitle(raw: String): String = raw
+        .replace(Regex("""\(.*?\)|\[.*?]"""), " ")
+        .substringBefore(":")
+        .substringBefore(" - ")
+        .substringBefore("|")
+        .replace(Regex("""(?i)\b(season|episode|s\d{1,2}e\d{1,3}|s\d{1,2})\b.*$"""), "")
+        .replace(YEAR_REGEX, " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    private suspend fun cinemetaStream(imdbId: String?): String? {
+        if (imdbId.isNullOrBlank()) return null
+        return try {
+            val meta = cinemetaProvider.getMovieMeta(imdbId) ?: cinemetaProvider.getSeriesMeta(imdbId)
+            meta?.videoUrl?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun cacheResolved(media: Media, qualityKey: String, url: String): String {
+        MediaRegistry.updateVideoUrl(media.id, url)
+        val qMap = MediaRegistry.getQualityStreams(media.id)?.toMutableMap() ?: mutableMapOf()
+        qMap[qualityKey] = url
+        MediaRegistry.putQualityStreams(media.id, qMap)
+        return url
     }
 
     private fun expandQuery(raw: String): List<String> {
@@ -723,6 +755,9 @@ class CatalogRepository(
             synopsis.contains(query, ignoreCase = true)
 
     companion object {
+        private val YEAR_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
+        private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
+
         private fun cleanText(text: String, maxLen: Int): String = text
             .replace(Regex("\\s+"), " ")
             .trim()

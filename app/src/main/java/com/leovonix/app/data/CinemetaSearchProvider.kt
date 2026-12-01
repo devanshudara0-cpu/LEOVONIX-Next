@@ -159,25 +159,35 @@ class CinemetaSearchProvider(private val network: Network = Network) {
             val runtime = meta.optString("runtime").takeIf { it.isNotBlank() }
             val releaseInfo = meta.optString("releaseInfo").takeIf { it.isNotBlank() }
 
-            val posterUrl = poster ?: ""
-            val backdropUrl = background ?: posterUrl
+        val posterUrl = poster ?: ""
+        val backdropUrl = background ?: posterUrl
 
-            return Media(
-                id = "cinemeta:$type:$imdbId",
-                title = cleanText(name, 140),
-                year = year,
-                rating = if (imdbRating > 0.0) imdbRating else 7.5,
-                durationMinutes = parseDurationMinutes(runtime),
-                genres = genres.distinct().take(3).ifEmpty { listOf(when (type) { "series" -> "Series"; "anime" -> "Anime"; else -> "Movie" }) },
-                synopsis = cleanText(description.orEmpty(), 700).ifBlank { "From Cinemeta." },
-                posterUrl = posterUrl,
-                backdropUrl = backdropUrl,
-                videoUrl = "",
-                source = "Cinemeta",
-                providerId = "cinemeta",
-                providerItemId = imdbId,
-                isSeries = type == "series"
-            )
+        // Extract playable video source URL from meta.videos array
+        val videoUrl = meta.optJSONArray("videos")?.let { videos ->
+            for (i in 0 until videos.length()) {
+                val video = videos.optJSONObject(i) ?: continue
+                val source = video.optString("source").takeIf { it.isNotBlank() }
+                if (source != null) return@let source
+            }
+            null
+        } ?: ""
+
+        return Media(
+            id = "cinemeta:$type:$imdbId",
+            title = cleanText(name, 140),
+            year = year,
+            rating = if (imdbRating > 0.0) imdbRating else 7.5,
+            durationMinutes = parseDurationMinutes(runtime),
+            genres = genres.distinct().take(3).ifEmpty { listOf(when (type) { "series" -> "Series"; "anime" -> "Anime"; else -> "Movie" }) },
+            synopsis = cleanText(description.orEmpty(), 700).ifBlank { "From Cinemeta." },
+            posterUrl = posterUrl,
+            backdropUrl = backdropUrl,
+            videoUrl = videoUrl,
+            source = "Cinemeta",
+            providerId = "cinemeta",
+            providerItemId = imdbId,
+            isSeries = type == "series"
+        )
         } catch (e: Exception) {
             e.printStackTrace()
             return null

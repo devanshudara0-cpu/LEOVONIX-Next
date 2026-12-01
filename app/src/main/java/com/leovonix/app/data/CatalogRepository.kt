@@ -157,26 +157,52 @@ class CatalogRepository(
         else -> emptyList()
     }
 
-    /** Built-in scrapers that run directly without waiting for .cs3 plugins */
-    private suspend fun runBuiltInScrapers(query: String): List<Media> = supervisorScope {
-        val deferred = listOf(
-            async { runScraperSafe("HindMoviez", { HindMoviezScraper.search(query) }) },
-            async { runScraperSafe("HDHub4u", { HDHub4uScraper.search(query) }) },
-            async { runScraperSafe("VegaMovies", { VegaMoviesScraper.search(query) }) },
-            async { runScraperSafe("YouTube", { YouTubeScraper.search(query) }) },
-            async { runScraperSafe("HiAnime", { HiAnimeScraper.search(query) }) },
-            async { runScraperSafe("AnimePahe", { AnimePaheScraper.search(query) }) },
-            async { runScraperSafe("Goojara", { GoojaraScraper.search(query) }) },
-            async { runScraperSafe("Cinemacity", { CinemacityScraper.search(query) }) },
-            async { runScraperSafe("TorraStream", { TorraStreamScraper.search(query) }) },
-            async { runScraperSafe("YTS", { YTSScraper.search(query) }) },
-            async { runScraperSafe("StreamPlay", { StreamPlayScraper.search(query) }) },
-            async { runScraperSafe("AllMovieLand", { AllMovieLandScraper.search(query) }) },
-            async { runScraperSafe("Bollyflix", { BollyflixScraper.search(query) }) },
-            async { runScraperSafe("MoviesDrive", { MoviesDriveScraper.search(query) }) },
-            async { runScraperSafe("Moviesmod", { MoviesmodScraper.search(query) }) }
-        )
+    /** Extension-to-scraper mapping — each scraper name maps to its built-in extension id. */
+    private val scraperToExtension = mapOf(
+        "hindmoviez" to "hindmoviez",
+        "hdhub4u" to "hdhub4u",
+        "vegamovies" to "vegamovies",
+        "youtube" to "youtube",
+        "hianime" to "hianime",
+        "animepahe" to "animepahe",
+        "goojara" to "goojara",
+        "cinemacity" to "cinemacity",
+        "torrastream" to "torrastream",
+        "yts" to "yts",
+        "streamplay" to "streamplay",
+        "allmovieland" to "allmovieland",
+        "bollyflix" to "bollyflix",
+        "moviesdrive" to "moviesdrive",
+        "moviesmod" to "moviesmod"
+    )
+
+    /** Run only the built-in scrapers whose extensions are currently enabled. */
+    private suspend fun runBuiltInScrapers(query: String, enabledIds: Set<String>): List<Media> = supervisorScope {
+        val deferred = scraperToExtension.entries
+            .filter { it.value in enabledIds }
+            .map { entry ->
+                async { runScraperSafe(entry.key, { buildInScraper(entry.key, query) }) }
+            }
         deferred.awaitAll().flatten()
+    }
+
+    private suspend fun buildInScraper(id: String, query: String): List<Media> = when (id) {
+        "hindmoviez" -> HindMoviezScraper.search(query)
+        "hdhub4u" -> HDHub4uScraper.search(query)
+        "vegamovies" -> VegaMoviesScraper.search(query)
+        "youtube" -> YouTubeScraper.search(query)
+        "hianime" -> HiAnimeScraper.search(query)
+        "animepahe" -> AnimePaheScraper.search(query)
+        "goojara" -> GoojaraScraper.search(query)
+        "cinemacity" -> CinemacityScraper.search(query)
+        "torrastream" -> TorraStreamScraper.search(query)
+        "yts" -> YTSScraper.search(query)
+        "streamplay" -> StreamPlayScraper.search(query)
+        "allmovieland" -> AllMovieLandScraper.search(query)
+        "bollyflix" -> BollyflixScraper.search(query)
+        "moviesdrive" -> MoviesDriveScraper.search(query)
+        "moviesmod" -> MoviesmodScraper.search(query)
+        else -> emptyList()
     }
 
     private suspend fun runScraperSafe(name: String, scraper: suspend () -> List<Media>): List<Media> {
@@ -192,19 +218,13 @@ class CatalogRepository(
         }
     }
 
-    /** Main synchronous search with 5-second hard timeout - runs on IO dispatcher */
+    /** Main synchronous search with hard timeout - runs on IO dispatcher */
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
-        val results = withTimeoutOrNull(5000) {
-            runCatching {
-                doSearch(query)
-            }.getOrDefault(demoCatalog)
-        } ?: runCatching {
-            // Timeout fallback - run built-in scrapers directly
-            Log.w("LEOVONIX_Search", "Search timed out after 5s, running built-in scrapers as fallback")
-            runBuiltInScrapers(normalizeQuery(query.trim()))
+        val results = runCatching {
+            doSearch(query)
         }.getOrDefault(demoCatalog)
 
-        // Ensure results are registered for playback (fallback path doesn't call doSearch)
+        // Ensure results are registered for playback
         MediaRegistry.register(results)
         results
     }
@@ -230,8 +250,9 @@ class CatalogRepository(
             }
         }
 
-        // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait)
-        val builtInDeferred = async { runBuiltInScrapers(normalizedQuery) }
+        // 2. Built-in scrapers run directly in parallel (no .cs3 plugin wait), only enabled ones
+        val enabledIds = store.remoteExtensions.map { it.id }.toSet()
+        val builtInDeferred = async { runBuiltInScrapers(normalizedQuery, enabledIds) }
 
         // 3. Primary extensions search with timeout (top 10 fast providers)
         val primaryExtensions = store.remoteExtensions
@@ -564,6 +585,20 @@ class CatalogRepository(
             }
             "vegamovies" -> {
                 targetLink?.let { VegaMoviesScraper.resolveStream(it, qualityKey) }
+                    ?.also { url ->
+                        MediaRegistry.updateVideoUrl(media.id, url)
+                        MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
+                    }
+            }
+            "bollyflix" -> {
+                targetLink?.let { BollyflixScraper.resolveStream(it, qualityKey) }
+                    ?.also { url ->
+                        MediaRegistry.updateVideoUrl(media.id, url)
+                        MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))
+                    }
+            }
+            "moviesmod" -> {
+                targetLink?.let { MoviesmodScraper.resolveStream(it, qualityKey) }
                     ?.also { url ->
                         MediaRegistry.updateVideoUrl(media.id, url)
                         MediaRegistry.putQualityStreams(media.id, mapOf(qualityKey to url))

@@ -120,6 +120,7 @@ import com.leovonix.app.data.ExtensionStore
 import com.leovonix.app.data.ExtensionInfo
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
+import com.leovonix.app.data.SearchCache
 import com.leovonix.app.data.builtInExtensions
 import com.leovonix.app.data.appScope
 import com.leovonix.app.data.mediaById
@@ -449,7 +450,7 @@ private fun SearchScreen(
     val searchScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO) }
     var currentSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    LaunchedEffect(query) {
+LaunchedEffect(query) {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
             remoteResults = emptyList()
@@ -458,24 +459,32 @@ private fun SearchScreen(
             return@LaunchedEffect
         }
         delay(350)
-        
+
+        // Instant restore from cache if same query was searched before
+        val cached = SearchCache.getFor(trimmed)
+        if (cached != null && cached.isNotEmpty()) {
+            remoteResults = cached
+            remoteLoading = false
+            remoteError = null
+        } else {
+            remoteLoading = true
+            remoteError = null
+        }
+
         // Cancel previous search if still running
         currentSearchJob?.cancel()
-        
-        remoteLoading = true
-        remoteError = null
-        
+
         currentSearchJob = searchScope.launch {
             try {
-                // Removed outer withTimeoutOrNull — catalog.search() already has its own 5s timeout + fallback
                 val outcome = catalog.search(trimmed)
                 val filtered = outcome.filter { !it.posterUrl.contains("picsum.photos") }
-                
+
                 // Update UI state on main dispatcher
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     remoteResults = filtered
                     remoteLoading = false
                     remoteError = null
+                    SearchCache.set(trimmed, filtered)
                     sourceStatus = if (filtered.isEmpty()) {
                         "0 results — sources queried: ${catalog.activeExtensionCount}, returned 0 items"
                     } else null
@@ -612,21 +621,40 @@ private fun SearchScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                // Group results by source with headers
+                val groupedResults = results.groupBy { it.source }
+                    .toList()
+                    .sortedBy { it.first }
+
+                LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(start = AppPadding, end = AppPadding, top = 12.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(results, key = { it.id }) { media ->
-                        PosterCard(
-                            media = media,
-                            onClick = { onOpenMedia(media) },
-                            modifier = Modifier.fillMaxWidth()
+                    items(groupedResults, key = { it.first }) { (source, items) ->
+                        Text(
+                            text = source,
+                            color = NeonCyan,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            items(items, key = { it.id }) { media ->
+                                PosterCard(
+                                    media = media,
+                                    onClick = { onOpenMedia(media) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
             }

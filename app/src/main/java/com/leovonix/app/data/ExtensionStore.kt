@@ -46,6 +46,9 @@ class ExtensionStore(private val context: Context) {
     val remoteExtensions: List<ExtensionInfo>
         get() = extensions.filter { it.enabled }
 
+    /** Whether a specific extension id is currently enabled (mirrors the `extensions` getter). */
+    fun isExtensionEnabled(id: String): Boolean = extensionById(id)?.enabled ?: false
+
     fun extensionById(id: String): ExtensionInfo? = extensions.firstOrNull { it.id == id }
 
     suspend fun addStremio(url: String): Result<ExtensionInfo> = runCatching {

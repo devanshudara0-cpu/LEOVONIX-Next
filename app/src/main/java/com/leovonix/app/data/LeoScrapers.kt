@@ -1094,6 +1094,16 @@ object BollyflixScraper {
             list
         }.getOrDefault(emptyList())
     }
+
+    suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = Network.getText(pageUrl, mapOf("Referer" to domain))
+            // Direct video file links (mp4, mkv, m3u8)
+            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
+            if (direct != null) return@runCatching direct
+            null
+        }.getOrNull()
+    }
 }
 
 object MoviesDriveScraper {
@@ -1221,6 +1231,16 @@ object MoviesmodScraper {
             }
             list
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveStream(pageUrl: String, preferredQuality: String = "1080p"): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = Network.getText(pageUrl, mapOf("Referer" to domain))
+            // Direct video file links (mp4, mkv, m3u8)
+            val direct = Regex("""https?://[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*""").find(html)?.value
+            if (direct != null) return@runCatching direct
+            null
+        }.getOrNull()
     }
 }
 

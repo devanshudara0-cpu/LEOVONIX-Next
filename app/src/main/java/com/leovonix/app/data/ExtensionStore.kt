@@ -5,7 +5,14 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lagradost.cloudstream3.plugins.PluginManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,6 +20,7 @@ import java.net.URI
 
 class ExtensionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("leovonix_extensions", Context.MODE_PRIVATE)
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     var customExtensions by mutableStateOf(loadCustom())
         private set
@@ -29,18 +37,33 @@ class ExtensionStore(private val context: Context) {
 
     /** Pure getter — never triggers network or coroutine work. */
     val extensions: List<ExtensionInfo>
-        get() = (builtInExtensions + remotePluginsCache.orEmpty() + customExtensions)
-            .distinctBy { it.id }
-            .map { ext ->
-                val enabled = when {
-                    ext.id in disabledIds -> false
-                    ext.id in enabledOverrides -> true
-                    builtInExtensions.any { it.id == ext.id } ->
-                        builtInExtensions.first { it.id == ext.id }.enabled
-                    else -> ext.enabled // respect stored custom state; unknown defaults OFF
+        get() {
+            val remoteById = remotePluginsCache.orEmpty().associateBy { it.id.lowercase() }
+            val mergedBuiltIns = builtInExtensions.map { builtIn ->
+                val remote = remoteById[builtIn.id.lowercase()]
+                if (remote != null) {
+                    builtIn.copy(
+                        url = remote.url ?: builtIn.url,
+                        version = remote.version.ifBlank { builtIn.version },
+                        fileHash = remote.fileHash ?: builtIn.fileHash
+                    )
+                } else {
+                    builtIn
                 }
-                ext.copy(enabled = enabled)
             }
+            return (mergedBuiltIns + remotePluginsCache.orEmpty() + customExtensions)
+                .distinctBy { it.id.lowercase() }
+                .map { ext ->
+                    val enabled = when {
+                        ext.id in disabledIds -> false
+                        ext.id in enabledOverrides -> true
+                        builtInExtensions.any { it.id == ext.id } ->
+                            builtInExtensions.first { it.id == ext.id }.enabled
+                        else -> ext.enabled // respect stored custom state; unknown defaults OFF
+                    }
+                    ext.copy(enabled = enabled)
+                }
+        }
 
     val remoteExtensions: List<ExtensionInfo>
         get() = extensions.filter { it.enabled }
@@ -111,7 +134,8 @@ class ExtensionStore(private val context: Context) {
 
     /** Flip an extension ON/OFF and persist the explicit preference so it survives restarts. */
     fun toggle(id: String) {
-        val currentlyEnabled = extensionById(id)?.enabled ?: false
+        val currentExt = extensionById(id)
+        val currentlyEnabled = currentExt?.enabled ?: false
         val nextEnabled = !currentlyEnabled
 
         val disabled = disabledIds.toMutableSet()
@@ -127,6 +151,33 @@ class ExtensionStore(private val context: Context) {
         enabledOverrides = enabled
         saveDisabled(disabled)
         saveEnabled(enabled)
+
+        if (nextEnabled && currentExt?.kind == ExtensionKind.PLUGIN_CS3) {
+            storeScope.launch {
+                val extToLoad = extensionById(id) ?: currentExt
+                pluginLoader.loadPlugin(extToLoad)
+            }
+        }
+    }
+
+    /** Download, setReadOnly, and load all currently enabled .cs3 plugins in parallel. */
+    suspend fun installEnabledPlugins(): Pair<Int, Int> = supervisorScope {
+        val enabledCs3 = remoteExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 && !it.url.isNullOrBlank() }
+        if (enabledCs3.isEmpty()) return@supervisorScope 0 to 0
+
+        val results = enabledCs3.map { ext ->
+            async { ext.id to (pluginLoader.loadPlugin(ext) != null) }
+        }.awaitAll()
+
+        val loadedCount = results.count { it.second }
+        val failed = results.filterNot { it.second }.map { (id, _) ->
+            "$id (${pluginLoader.lastError(id) ?: "unknown error"})"
+        }
+        Log.i("LEOVONIX_ExtStore", "Enabled .cs3 plugins ready: $loadedCount/${enabledCs3.size}")
+        if (failed.isNotEmpty()) {
+            Log.w("LEOVONIX_ExtStore", "Failed .cs3 plugins: ${failed.joinToString("; ")}")
+        }
+        loadedCount to enabledCs3.size
     }
 
     /** Fetch and sync remote plugins from GitHub plugins.json with cache-busting. */
@@ -134,6 +185,7 @@ class ExtensionStore(private val context: Context) {
         val cached = remotePluginsCache
         if (!forceRefresh && cached != null &&
             System.currentTimeMillis() - remotePluginsCacheTime < REMOTE_CACHE_TTL_MS) {
+            installEnabledPlugins()
             return cached
         }
 
@@ -168,7 +220,9 @@ class ExtensionStore(private val context: Context) {
                             (0 until arr.length()).map { arr.optString(it) }.joinToString(", ")
                         } ?: "Global"
                         val remoteUrl = item.optString("url", "").ifBlank { null }
-                        val fileHash = item.optString("fileHash", "").ifBlank { null }
+                        // Phase 1: strip "sha256-" prefix and allow blank / "sha256-placeholder" hashes
+                        val rawHash = item.optString("fileHash", "").ifBlank { null }
+                        val fileHash = PluginManager.normalizeSha256(rawHash)
 
                         // Preserve the stored enabled state. Brand-new remote entries default OFF;
                         // explicit user overrides are applied by the `extensions` getter.
@@ -208,6 +262,7 @@ class ExtensionStore(private val context: Context) {
             Log.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
         }
 
+        installEnabledPlugins()
         return remotePluginsCache ?: emptyList()
     }
 

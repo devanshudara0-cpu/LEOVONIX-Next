@@ -87,7 +87,9 @@ class CatalogRepository(
         val extId = normalizedId(extension.id)
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
-            val manifest = runCatching { plugin.getManifest() }.getOrNull()
+            val manifest = runCatching { plugin.getManifest() }
+                .onFailure { err -> Log.e(SEARCH_TAG, "${extension.id} .cs3 getManifest failed: ${err.message}", err) }
+                .getOrNull()
             val catalog = manifest?.catalogs?.firstOrNull { it.id == catalogId }
                 ?: manifest?.catalogs?.firstOrNull { it.type == type }
                 ?: manifest?.catalogs?.firstOrNull()
@@ -97,63 +99,58 @@ class CatalogRepository(
                         val result = plugin.getCatalog(catalog.type, catalog.id, null)
                         result.metas.map { meta -> metaToMedia(meta, extension) }
                     }.onFailure { err ->
-                        Log.w(SEARCH_TAG, "${extension.id} .cs3 home failed: ${err.message}")
+                        Log.e(SEARCH_TAG, "${extension.id} .cs3 home failed: ${err.message}", err)
                     }.getOrDefault(emptyList())
                 }
             } else {
                 emptyList()
             }
         } else {
+            val err = store.pluginLoader.lastError(extId)
+            if (!err.isNullOrBlank()) {
+                Log.e(SEARCH_TAG, "${extension.id} .cs3 load failed for home(): $err")
+            }
             emptyList()
         }
         if (pluginResults.isNotEmpty()) {
             return pluginResults
         }
-        return fallbackScraperCatalog(extId)
+        if (store.pluginLoader.loadedPluginCount() == 0) {
+            return fallbackScraperCatalog(extId)
+        }
+        return emptyList()
     }
 
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
         val extId = normalizedId(extension.id)
         var pluginError: String? = null
-        val plugin = store.pluginLoader.loadPlugin(extension)
+        val plugin = store.pluginLoader.loadPlugin(extension) as? PluginLoader.CloudStreamPluginApi
         val pluginResults = if (plugin != null) {
             withContext(Dispatchers.IO) {
-                runCatching {
+                try {
                     val result = plugin.search(query, null)
                     result.metas.map { meta -> metaToMedia(meta, extension) }
-                }.onFailure { err ->
-                    pluginError = err.message ?: err.javaClass.simpleName
-                    Log.w(SEARCH_TAG, "${extension.id} .cs3 search failed: $pluginError")
-                }.getOrDefault(emptyList())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    val root = err.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
+                    pluginError = "${err.javaClass.simpleName}: ${err.message ?: "unknown error"}$root"
+                    Log.e(SEARCH_TAG, "${extension.id} (${plugin.mainAPI.name}) .cs3 search failed: $pluginError", err)
+                    emptyList()
+                }
             }
         } else {
-            pluginError = store.pluginLoader.lastError(extId)
+            pluginError = store.pluginLoader.lastError(extId) ?: "Plugin failed to load"
+            Log.e(SEARCH_TAG, "${extension.id} .cs3 load failed before search: $pluginError")
             emptyList()
         }
 
-        if (pluginResults.isNotEmpty()) {
-            lastSearchDiagnostics[extension.source] = "OK (${pluginResults.size} via .cs3)"
-            return pluginResults
+        lastSearchDiagnostics[extension.source] = when {
+            pluginResults.isNotEmpty() -> "OK (${pluginResults.size} via .cs3)"
+            !pluginError.isNullOrBlank() -> "Failed: $pluginError"
+            else -> "0 results (.cs3)"
         }
-
-        if (extId in scraperToExtension) {
-            val fallbackResults = runCatching { fallbackScraperSearch(extId, query) }
-                .onFailure { err ->
-                    pluginError = "${pluginError ?: ""}; fallback: ${err.message}".trim(';', ' ')
-                }
-                .getOrDefault(emptyList())
-            if (fallbackResults.isNotEmpty()) {
-                lastSearchDiagnostics[extension.source] = "Fallback (${fallbackResults.size})"
-                return fallbackResults
-            }
-        }
-
-        lastSearchDiagnostics[extension.source] = if (!pluginError.isNullOrBlank()) {
-            "Failed: $pluginError"
-        } else {
-            "0 results"
-        }
-        return emptyList()
+        return pluginResults
     }
 
     private fun metaToMedia(meta: PluginLoader.PluginMeta, extension: ExtensionInfo): Media {
@@ -308,6 +305,8 @@ class CatalogRepository(
         lastSearchDiagnostics.clear()
         val results = runCatching {
             doSearch(query)
+        }.onFailure { err ->
+            Log.e(SEARCH_TAG, "search('$query') failed: ${err.message}", err)
         }.getOrDefault(demoCatalog)
 
         MediaRegistry.register(results)
@@ -323,17 +322,36 @@ class CatalogRepository(
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(trimmed)
 
+        val enabledExtensions = store.remoteExtensions.filter { it.enabled }
+        val enabledCs3 = enabledExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 }
+        val otherExtensions = enabledExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
+
+        // 1. Query all enabled CloudStream .cs3 plugins in parallel first
+        val cs3Deferred = enabledCs3
+            .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
+            .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
+
+        val otherDeferred = otherExtensions.map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
         val cinemetaDeferred = queries.map { q -> async { searchCinemetaSafe(q) } }
 
-        val primaryResults = store.remoteExtensions
-            .filter { it.enabled }
-            .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
-            .awaitAll()
-            .flatten()
+        val cs3Results = cs3Deferred.awaitAll().flatten()
+        val otherResults = otherDeferred.awaitAll().flatten()
+
+        // 2. Only fall back to the legacy built-in scrapers if 0 .cs3 plugins are installed/loaded
+        val loadedCs3Count = store.pluginLoader.loadedPluginCount()
+        val legacyFallbackResults = if (loadedCs3Count == 0) {
+            Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
+            val enabledIds = enabledExtensions.map { normalizedId(it.id) }.toSet()
+            withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) {
+                runBuiltInScrapers(normalizedQuery, enabledIds)
+            }.orEmpty()
+        } else {
+            emptyList()
+        }
 
         val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
 
-        val workingSet = (local + cinemetaResults + primaryResults)
+        val workingSet = (local + cs3Results + otherResults + legacyFallbackResults + cinemetaResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
         val deduplicated = workingSet
@@ -372,13 +390,17 @@ class CatalogRepository(
             score
         }
 
-        Log.d("LEOVONIX_Search", "Search '$trimmed' -> ${sorted.size} results (Cinemeta: ${cinemetaResults.size}, Extensions: ${primaryResults.size})")
+        Log.i(
+            SEARCH_TAG,
+            "Search '$trimmed' -> ${sorted.size} results (cs3Loaded=$loadedCs3Count, cs3Results=${cs3Results.size}, fallback=${legacyFallbackResults.size}, cinemeta=${cinemetaResults.size})"
+        )
         MediaRegistry.register(sorted)
         sorted
     }
 
     /**
-     * Streams results progressively. Cinemeta and every enabled extension run concurrently in one channelFlow.
+     * Streams results progressively: enabled CloudStream .cs3 plugins run in parallel first,
+     * and legacy scrapers only run if 0 .cs3 plugins are installed/loaded.
      */
     fun searchStream(query: String): Flow<Media> = channelFlow {
         val trimmed = query.trim()
@@ -401,12 +423,33 @@ class CatalogRepository(
             fresh.forEach { send(it) }
         }
 
-        queries.forEach { q -> launch { emitFresh(searchCinemetaSafe(q)) } }
-
-        store.remoteExtensions
-            .filter { it.enabled }
+        val enabledExtensions = store.remoteExtensions.filter { it.enabled }
+        val enabledCs3 = enabledExtensions
+            .filter { it.kind == ExtensionKind.PLUGIN_CS3 }
             .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
-            .forEach { ext -> launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) } }
+        val otherExtensions = enabledExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
+
+        val cs3Jobs = enabledCs3.map { ext ->
+            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) }
+        }
+        otherExtensions.forEach { ext ->
+            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) }
+        }
+        queries.forEach { q ->
+            launch { emitFresh(searchCinemetaSafe(q)) }
+        }
+
+        launch {
+            cs3Jobs.forEach { it.join() }
+            if (store.pluginLoader.loadedPluginCount() == 0) {
+                Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
+                val enabledIds = enabledExtensions.map { normalizedId(it.id) }.toSet()
+                val fallback = withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) {
+                    runBuiltInScrapers(normalizedQuery, enabledIds)
+                }.orEmpty()
+                emitFresh(fallback)
+            }
+        }
     }.flowOn(Dispatchers.IO)
 
     private suspend fun searchCinemetaSafe(query: String): List<Media> = try {
@@ -435,21 +478,17 @@ class CatalogRepository(
         val results = try {
             withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) { searchExtension(ext, query) }
                 ?: run {
-                    Log.d(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms, trying scraper fallback")
-                    if (ext.kind == ExtensionKind.PLUGIN_CS3 && normalizedId(ext.id) in scraperToExtension) {
-                        val fb = withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) { fallbackScraperSearch(ext.id, query) }.orEmpty()
-                        lastSearchDiagnostics[ext.source] = if (fb.isNotEmpty()) "Fallback after timeout (${fb.size})" else "Failed: Timed out"
-                        fb
-                    } else {
-                        lastSearchDiagnostics[ext.source] = "Failed: Timed out"
-                        emptyList()
-                    }
+                    Log.w(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms")
+                    lastSearchDiagnostics[ext.source] = "Failed: Timed out"
+                    emptyList()
                 }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            lastSearchDiagnostics[ext.source] = "Failed: ${e.message}"
-            Log.d(SEARCH_TAG, "${ext.id}: search failed: ${e.message}")
+        } catch (t: Throwable) {
+            val root = t.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
+            val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown"}$root"
+            lastSearchDiagnostics[ext.source] = "Failed: $msg"
+            Log.e(SEARCH_TAG, "${ext.id}: search failed: $msg", t)
             emptyList()
         }
         Log.d(SEARCH_TAG, "${ext.id}: ${results.size} results in ${System.currentTimeMillis() - started}ms")

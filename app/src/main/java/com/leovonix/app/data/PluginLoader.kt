@@ -108,6 +108,9 @@ class PluginLoader(
 
     fun loadedPluginCount(): Int = PluginManager.plugins.size
 
+    fun getLoadedPlugin(extensionId: String): CloudStreamPluginApi? =
+        pluginCache[extensionId.lowercase()]
+
     suspend fun loadPlugin(extension: ExtensionInfo): PluginApi? {
         val key = extension.id.lowercase()
         pluginCache[key]?.let { return it }
@@ -127,9 +130,10 @@ class PluginLoader(
                         url = extension.url,
                         expectedSha256 = extension.fileHash
                     ) ?: run {
-                        val msg = "PluginManager returned null for ${extension.id} (${pluginFile.name})"
-                        loadErrors[key] = msg
-                        Log.w(TAG, msg)
+                        val detail = PluginManager.lastError(pluginFile)
+                            ?: "PluginManager returned null for ${extension.id} (${pluginFile.name})"
+                        loadErrors[key] = detail
+                        Log.e(TAG, "loadPlugin(${extension.id}) failed: $detail")
                         return@withContext null
                     }
 
@@ -137,18 +141,20 @@ class PluginLoader(
                     if (primaryApi == null) {
                         val msg = "${extension.name} loaded (${record.manifest.pluginClassName}) but registered 0 MainAPIs"
                         loadErrors[key] = msg
-                        Log.w(TAG, msg)
+                        Log.e(TAG, msg)
                         return@withContext null
                     }
 
                     val apiWrapper = CloudStreamPluginApi(extension, primaryApi, record)
                     loadErrors.remove(key)
                     pluginCache[key] = apiWrapper
+                    Log.i(TAG, "Ready .cs3 plugin ${extension.id} -> MainAPI='${primaryApi.name}' (${primaryApi.mainUrl})")
                     apiWrapper
                 } catch (t: Throwable) {
-                    val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}"
+                    val root = t.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
+                    val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}$root"
                     loadErrors[key] = msg
-                    Log.w(TAG, "loadPlugin(${extension.id}) failed: $msg", t)
+                    Log.e(TAG, "loadPlugin(${extension.id}) threw: $msg", t)
                     null
                 }
             }
@@ -170,22 +176,23 @@ class PluginLoader(
             ?: throw IllegalArgumentException("Extension ${extension.id} has no download URL")
         val sanitizedId = extension.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val fileName = "$sanitizedId.cs3"
+        pluginDir.mkdirs()
         val targetFile = File(pluginDir, fileName)
 
-        val expectedHash = extension.fileHash?.takeIf {
-            it.length == 64 && !it.contains("placeholder", ignoreCase = true)
-        }
+        val expectedHash = PluginManager.normalizeSha256(extension.fileHash)
 
         if (targetFile.exists() && targetFile.length() > 256L) {
             if (expectedHash == null) {
+                runCatching { targetFile.setWritable(false, false); targetFile.setReadOnly() }
                 return@withContext targetFile
             }
             val actualHash = runCatching { PluginManager.sha256Hex(targetFile) }.getOrNull()
             if (actualHash != null && actualHash.equals(expectedHash, ignoreCase = true)) {
+                runCatching { targetFile.setWritable(false, false); targetFile.setReadOnly() }
                 return@withContext targetFile
             }
             // Stale version or hash mismatch: make writable before deleting (Android 14+ read-only)
-            runCatching { targetFile.setWritable(true) }
+            runCatching { targetFile.setWritable(true, false) }
             targetFile.delete()
         }
 
@@ -200,19 +207,28 @@ class PluginLoader(
             }
             val bytes = response.body?.bytes()
                 ?: throw IllegalStateException("Empty response body downloading ${targetFile.name}")
-            if (bytes.size < 64) {
-                throw IllegalStateException("Downloaded .cs3 too small (${bytes.size} bytes)")
+            if (bytes.size < 64 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte()) {
+                throw IllegalStateException("Invalid .cs3 zip payload (${bytes.size} bytes) for ${targetFile.name}")
             }
             val tempFile = File(pluginDir, "$fileName.tmp")
             tempFile.writeBytes(bytes)
             if (targetFile.exists()) {
-                runCatching { targetFile.setWritable(true) }
+                runCatching { targetFile.setWritable(true, false) }
                 targetFile.delete()
             }
             if (!tempFile.renameTo(targetFile)) {
                 tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
             }
+            val computedHash = runCatching { PluginManager.sha256Hex(targetFile) }.getOrNull()
+            if (expectedHash == null) {
+                Log.i(TAG, "Installed ${targetFile.name} (Phase 1 trust, sha256=${computedHash?.take(12)}...)")
+            } else if (computedHash != null && !computedHash.equals(expectedHash, ignoreCase = true)) {
+                Log.w(TAG, "Hash mismatch after downloading ${targetFile.name}: expected $expectedHash, got $computedHash")
+            }
+            // Android 14+ requires dynamically loaded DEX/CS3 files to be read-only inside internal storage
+            runCatching { targetFile.setWritable(false, false) }
+            runCatching { targetFile.setReadOnly() }
             targetFile
         }
     }
@@ -260,7 +276,12 @@ class PluginLoader(
         }
 
         override suspend fun search(query: String, type: String?): PluginSearchResult {
-            val results = mainAPI.search(query, 1)?.items ?: mainAPI.search(query) ?: emptyList()
+            val results = try {
+                mainAPI.search(query, 1)?.items ?: emptyList()
+            } catch (_: NotImplementedError) {
+                mainAPI.search(query) ?: emptyList()
+            }
+            Log.i(TAG, "${mainAPI.name}.search('$query') -> ${results.size} items")
             val metas = results.map { searchResponseToMeta(it) }
             return PluginSearchResult(metas = metas)
         }

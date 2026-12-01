@@ -19,6 +19,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
 
 @Serializable
 data class PluginData(
@@ -41,14 +42,37 @@ data class LoadedPluginRecord(
 object PluginManager {
     val lock = Mutex()
     const val TAG = "PluginManager"
+    private val HEX_64_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
     @Volatile
     var currentlyLoading: String? = null
 
     val plugins: ConcurrentHashMap<String, LoadedPluginRecord> = ConcurrentHashMap()
+    val lastLoadErrors: ConcurrentHashMap<String, String> = ConcurrentHashMap()
 
     fun getPluginsOnline(): Array<PluginData> =
         plugins.values.map { it.data }.toTypedArray()
+
+    fun lastError(file: File): String? =
+        lastLoadErrors[file.absolutePath] ?: lastLoadErrors[file.name]
+
+    /**
+     * Normalizes hashes from plugins.json (e.g. "sha256-<64hex>").
+     * Returns null when hash is blank, placeholder, or non-64-hex so Phase 1 installs proceed cleanly.
+     */
+    fun normalizeSha256(raw: String?): String? {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.isEmpty() || cleaned.contains("placeholder", ignoreCase = true)) {
+            return null
+        }
+        val hex = cleaned
+            .removePrefix("sha256-")
+            .removePrefix("SHA256-")
+            .removePrefix("sha256:")
+            .removePrefix("SHA256:")
+            .trim()
+        return hex.takeIf { HEX_64_REGEX.matches(it) }?.lowercase()
+    }
 
     fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -63,6 +87,36 @@ object PluginManager {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private fun isInsideInternalStorage(context: Context, file: File): Boolean {
+        val path = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val filesRoot = runCatching { context.filesDir.canonicalPath }.getOrDefault(context.filesDir.absolutePath)
+        val codeCacheRoot = runCatching { context.codeCacheDir.canonicalPath }.getOrDefault(context.codeCacheDir.absolutePath)
+        return path.startsWith("$filesRoot/") || path == filesRoot ||
+            path.startsWith("$codeCacheRoot/") || path == codeCacheRoot
+    }
+
+    private fun ensureInternalReadOnlyFile(context: Context, source: File): File {
+        val target = if (isInsideInternalStorage(context, source)) {
+            source
+        } else {
+            val safeDir = File(context.codeCacheDir, "plugins").apply { mkdirs() }
+            val dest = File(safeDir, source.name)
+            if (dest.exists()) {
+                runCatching { dest.setWritable(true, false) }
+                dest.delete()
+            }
+            source.copyTo(dest, overwrite = true)
+            dest
+        }
+        // Android 14+ (API 34+) requires dynamically loaded DEX/ZIP/CS3 archives in internal storage to be read-only
+        runCatching { target.setWritable(false, false) }
+        val readOnlyOk = runCatching { target.setReadOnly() }.getOrDefault(false)
+        if (!readOnlyOk || target.canWrite()) {
+            Log.w(TAG, "setReadOnly(${target.name}) returned $readOnlyOk, canWrite=${target.canWrite()}")
+        }
+        return target
+    }
+
     suspend fun loadSinglePlugin(
         context: Context,
         file: File,
@@ -70,42 +124,71 @@ object PluginManager {
         url: String? = null,
         expectedSha256: String? = null,
     ): LoadedPluginRecord? = lock.withLock {
-        val canonicalPath = file.absolutePath
-        plugins[canonicalPath]?.let { return@withLock it }
+        lastLoadErrors.remove(file.absolutePath)
+        lastLoadErrors.remove(file.name)
 
         currentlyLoading = file.name
         try {
             if (!file.exists() || file.length() < 64L) {
-                Log.w(TAG, "Plugin file missing or empty: $canonicalPath")
+                val msg = "Plugin file missing or empty: ${file.absolutePath}"
+                lastLoadErrors[file.absolutePath] = msg
+                Log.w(TAG, msg)
                 return@withLock null
             }
 
-            if (!expectedSha256.isNullOrBlank() &&
-                !expectedSha256.contains("placeholder", ignoreCase = true) &&
-                expectedSha256.length == 64
-            ) {
-                val actual = sha256Hex(file)
-                if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                    Log.e(TAG, "SHA-256 mismatch for ${file.name}: expected $expectedSha256, got $actual")
+            val normalizedExpected = normalizeSha256(expectedSha256)
+            val actualHash = runCatching { sha256Hex(file) }.getOrNull()
+            if (normalizedExpected != null && actualHash != null) {
+                if (!actualHash.equals(normalizedExpected, ignoreCase = true)) {
+                    val msg = "SHA-256 mismatch for ${file.name}: expected $normalizedExpected, got $actualHash"
+                    lastLoadErrors[file.absolutePath] = msg
+                    Log.e(TAG, msg)
                     return@withLock null
                 }
+            } else if (actualHash != null) {
+                Log.i(TAG, "Skipping strict hash check for ${file.name} (computed sha256=${actualHash.take(12)}...)")
             }
 
-            // Android 14+ requires dynamically loaded DEX/APK/ZIP archives to be non-writable
-            runCatching { file.setReadOnly() }
+            val safeFile = ensureInternalReadOnlyFile(context, file)
+            val canonicalPath = runCatching { safeFile.canonicalPath }.getOrDefault(safeFile.absolutePath)
+            plugins[canonicalPath]?.let { return@withLock it }
+
+            var manifestFromZip: BasePlugin.Manifest? = null
+            var hasDex = false
+            ZipFile(safeFile).use { zip ->
+                hasDex = zip.getEntry("classes.dex") != null
+                val manifestEntry = zip.getEntry("manifest.json")
+                if (manifestEntry != null) {
+                    zip.getInputStream(manifestEntry).use { stream ->
+                        InputStreamReader(stream).use { reader ->
+                            manifestFromZip = parseJson<BasePlugin.Manifest>(reader.readText())
+                        }
+                    }
+                }
+            }
+            if (!hasDex) {
+                val msg = "Invalid .cs3 archive ${safeFile.name}: missing classes.dex"
+                lastLoadErrors[file.absolutePath] = msg
+                Log.e(TAG, msg)
+                return@withLock null
+            }
 
             val loader = PathClassLoader(canonicalPath, context.classLoader)
-            val manifest: BasePlugin.Manifest = loader.getResourceAsStream("manifest.json")?.use { stream ->
+            val manifest: BasePlugin.Manifest = manifestFromZip ?: loader.getResourceAsStream("manifest.json")?.use { stream ->
                 InputStreamReader(stream).use { reader ->
                     parseJson<BasePlugin.Manifest>(reader.readText())
                 }
             } ?: run {
-                Log.w(TAG, "No manifest.json in ${file.name}")
+                val msg = "No manifest.json in ${safeFile.name}"
+                lastLoadErrors[file.absolutePath] = msg
+                Log.w(TAG, msg)
                 return@withLock null
             }
 
             val pluginClassName = manifest.pluginClassName?.takeIf { it.isNotBlank() } ?: run {
-                Log.w(TAG, "manifest.json missing pluginClassName in ${file.name}")
+                val msg = "manifest.json missing pluginClassName in ${safeFile.name}"
+                lastLoadErrors[file.absolutePath] = msg
+                Log.w(TAG, msg)
                 return@withLock null
             }
 
@@ -127,7 +210,7 @@ object PluginManager {
                         context.resources.configuration
                     )
                 }.onFailure { err ->
-                    Log.w(TAG, "Failed to load plugin resources for ${file.name}: ${err.message}")
+                    Log.w(TAG, "Failed to load plugin resources for ${safeFile.name}: ${err.message}")
                 }
             }
 
@@ -151,7 +234,7 @@ object PluginManager {
             afterPluginsLoadedEvent.invoke(false)
 
             val data = PluginData(
-                internalName = internalName.ifBlank { manifest.name ?: file.nameWithoutExtension },
+                internalName = internalName.ifBlank { manifest.name ?: safeFile.nameWithoutExtension },
                 url = url,
                 isOnline = url != null,
                 filePath = canonicalPath,
@@ -173,7 +256,14 @@ object PluginManager {
             )
             record
         } catch (t: Throwable) {
-            Log.e(TAG, "Error loading plugin ${file.name}: ${t.javaClass.simpleName}: ${t.message}", t)
+            val root = t.cause?.let { "${it.javaClass.simpleName}: ${it.message}" }
+            val msg = buildString {
+                append("${t.javaClass.simpleName}: ${t.message ?: "unknown"}")
+                if (root != null) append(" (cause: $root)")
+            }
+            lastLoadErrors[file.absolutePath] = msg
+            lastLoadErrors[file.name] = msg
+            Log.e(TAG, "Error loading plugin ${file.name}: $msg", t)
             null
         } finally {
             currentlyLoading = null

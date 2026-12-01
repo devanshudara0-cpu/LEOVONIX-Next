@@ -33,8 +33,14 @@ object AppDownloader {
 
     fun enqueueDownload(context: Context, url: String, title: String): Long {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val ext = if (url.contains(".mkv", ignoreCase = true)) ".mkv" else ".mp4"
-        val cleanTitle = title.replace(Regex("[^a-zA-Z0-9.-]"), "_").trim('_')
+        val lower = url.lowercase()
+        val ext = when {
+            ".mkv" in lower -> ".mkv"
+            ".webm" in lower -> ".webm"
+            ".ts" in lower -> ".ts"
+            else -> ".mp4"
+        }
+        val cleanTitle = title.replace(Regex("[^a-zA-Z0-9.-]"), "_").trim('_').ifBlank { "LEOVONIX_Video" }
         val fileName = "${cleanTitle}_${System.currentTimeMillis() % 10000}$ext"
 
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LEOVONIX")
@@ -47,7 +53,17 @@ object AppDownloader {
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LEOVONIX/$fileName")
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(true)
-            .addRequestHeader("User-Agent", "Mozilla/5.0 LEOVONIX/1.0")
+
+        val streamHeaders = MediaRegistry.getStreamHeaders(url)
+        val mergedHeaders = buildMap {
+            put("User-Agent", streamHeaders["User-Agent"] ?: Network.USER_AGENT)
+            streamHeaders.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            if (!containsKey("Cookie")) {
+                val cookie = Network.cookiesForUrl(url)
+                if (cookie.isNotBlank()) put("Cookie", cookie)
+            }
+        }
+        mergedHeaders.forEach { (k, v) -> request.addRequestHeader(k, v) }
 
         return dm.enqueue(request)
     }

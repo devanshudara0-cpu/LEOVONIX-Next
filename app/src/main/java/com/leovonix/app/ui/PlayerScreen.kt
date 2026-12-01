@@ -153,7 +153,7 @@ fun PlayerScreen(
             "animepahe" to "https://animepahe.ru",
             "hianime" to "https://hianime.to",
             "youtube" to "https://www.youtube.com",
-            "netflixmirror" to "https://netflixmirror.org",
+            "netflixmirror" to "https://netfree.cc",
             "torrastream" to "https://torrastream.com",
             "yts" to "https://yts.mx",
             "streamplay" to "https://streamplay.to",
@@ -177,12 +177,14 @@ fun PlayerScreen(
             headers["Referer"] = "$origin/"
             headers["Origin"] = origin
         }
+        val cachedHeaders = com.leovonix.app.data.MediaRegistry.getStreamHeaders(url)
+        cachedHeaders.forEach { (k, v) -> if (v.isNotBlank()) headers[k] = v }
         return headers
     }
 
     // Dynamic headers based on media's provider
-    val customHeaders = remember(media.providerId, media.providerItemId) {
-        getProviderHeaders(media.providerId ?: media.source, media.providerItemId ?: media.videoUrl)
+    val customHeaders = remember(media.providerId, media.providerItemId, media.videoUrl) {
+        getProviderHeaders(media.providerId ?: media.source, media.videoUrl.ifBlank { media.providerItemId ?: "" })
     }
 
     val httpDataSourceFactory = remember(customHeaders) {
@@ -351,6 +353,9 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         val currentSeek = exoPlayer.currentPosition.takeIf { it > 1000L } ?: 0L
+        httpDataSourceFactory.setDefaultRequestProperties(
+            getProviderHeaders(media.providerId ?: media.source, url)
+        )
         exoPlayer.setMediaItem(buildMediaItem(media, url, prefs.subtitleLanguage))
         exoPlayer.prepare()
         if (currentSeek > 0L) exoPlayer.seekTo(currentSeek)

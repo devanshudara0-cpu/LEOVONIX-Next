@@ -149,14 +149,7 @@ fun extractPluginManifest(pluginFile: File): org.json.JSONObject {
 
 class PluginLoader(
     val context: Context,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val client: OkHttpClient = Network.client
 ) : LifecycleObserver {
 
     private val pluginCache = ConcurrentHashMap<String, WeakReference<PluginApi>>()

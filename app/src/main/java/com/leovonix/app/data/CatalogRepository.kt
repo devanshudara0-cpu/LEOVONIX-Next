@@ -24,7 +24,7 @@ class CatalogRepository(
     private val cinemetaProvider = CinemetaSearchProvider()
     private val leoVonixBridge = LeoVonixPluginBridge(store.pluginLoader.context)
 
-    // Top 8-10 fast, reliable primary servers for global search
+    // Top primary servers for global search
     private val primarySearchExtensions = setOf(
         "cinestream",
         "moviesdrive",
@@ -32,6 +32,7 @@ class CatalogRepository(
         "vegamovies_new",
         "hdhub4u",
         "bollyflix",
+        "moviesmod",
         "netflixmirror",
         "hianime",
         "youtube",
@@ -66,6 +67,11 @@ class CatalogRepository(
     }
 
     private suspend fun loadPluginCatalog(extension: ExtensionInfo, type: String, catalogId: String): List<Media> {
+        val extId = normalizedId(extension.id)
+        if (extId in scraperToExtension) {
+            val direct = fallbackScraperCatalog(extId)
+            if (direct.isNotEmpty()) return direct
+        }
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
             val manifest = plugin.getManifest()
@@ -90,6 +96,11 @@ class CatalogRepository(
     }
 
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
+        val extId = normalizedId(extension.id)
+        if (extId in scraperToExtension) {
+            // Fast path: run our native DoH-backed scraper directly without blocking on .cs3 plugin download/DEX load
+            return fallbackScraperSearch(extId, query)
+        }
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
             withContext(Dispatchers.IO) {
@@ -129,11 +140,15 @@ class CatalogRepository(
     }
 
     private suspend fun fallbackScraperCatalog(extensionId: String): List<Media> = when (normalizedId(extensionId)) {
-        "hindmoviez" -> runCatching { HindMoviezScraper.search("2024") }.getOrDefault(emptyList())
-        "hdhub4u" -> runCatching { HDHub4uScraper.search("2024") }.getOrDefault(emptyList())
-        "vegamovies" -> runCatching { VegaMoviesScraper.search("2024") }.getOrDefault(emptyList())
-        "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2024") }.getOrDefault(emptyList())
-        "hianime" -> runCatching { HiAnimeScraper.search("2024") }.getOrDefault(emptyList())
+        "hindmoviez" -> runCatching { HindMoviezScraper.home() }.getOrDefault(emptyList())
+        "hdhub4u" -> runCatching { HDHub4uScraper.home() }.getOrDefault(emptyList())
+        "vegamovies" -> runCatching { VegaMoviesScraper.home() }.getOrDefault(emptyList())
+        "bollyflix" -> runCatching { BollyflixScraper.home() }.getOrDefault(emptyList())
+        "moviesdrive" -> runCatching { MoviesDriveScraper.home() }.getOrDefault(emptyList())
+        "moviesmod" -> runCatching { MoviesmodScraper.home() }.getOrDefault(emptyList())
+        "netflixmirror" -> runCatching { NetflixMirrorScraper.home() }.getOrDefault(emptyList())
+        "hianime" -> runCatching { HiAnimeScraper.home() }.getOrDefault(emptyList())
+        "youtube" -> runCatching { YouTubeScraper.search("New Movie Trailer 2025") }.getOrDefault(emptyList())
         "animepahe" -> runCatching { AnimePaheScraper.search("2024") }.getOrDefault(emptyList())
         "goojara" -> runCatching { GoojaraScraper.search("2024") }.getOrDefault(emptyList())
         "cinemacity" -> runCatching { CinemacityScraper.search("2024") }.getOrDefault(emptyList())
@@ -141,9 +156,6 @@ class CatalogRepository(
         "yts" -> runCatching { YTSScraper.search("2024") }.getOrDefault(emptyList())
         "streamplay" -> runCatching { StreamPlayScraper.search("2024") }.getOrDefault(emptyList())
         "allmovieland" -> runCatching { AllMovieLandScraper.search("2024") }.getOrDefault(emptyList())
-        "bollyflix" -> runCatching { BollyflixScraper.search("2024") }.getOrDefault(emptyList())
-        "moviesdrive" -> runCatching { MoviesDriveScraper.search("2024") }.getOrDefault(emptyList())
-        "moviesmod" -> runCatching { MoviesmodScraper.search("2024") }.getOrDefault(emptyList())
         else -> emptyList()
     }
 
@@ -151,8 +163,12 @@ class CatalogRepository(
         "hindmoviez" -> runCatching { HindMoviezScraper.search(query) }.getOrDefault(emptyList())
         "hdhub4u" -> runCatching { HDHub4uScraper.search(query) }.getOrDefault(emptyList())
         "vegamovies" -> runCatching { VegaMoviesScraper.search(query) }.getOrDefault(emptyList())
-        "youtube" -> runCatching { YouTubeScraper.search(query) }.getOrDefault(emptyList())
+        "bollyflix" -> runCatching { BollyflixScraper.search(query) }.getOrDefault(emptyList())
+        "moviesdrive" -> runCatching { MoviesDriveScraper.search(query) }.getOrDefault(emptyList())
+        "moviesmod" -> runCatching { MoviesmodScraper.search(query) }.getOrDefault(emptyList())
+        "netflixmirror" -> runCatching { NetflixMirrorScraper.search(query) }.getOrDefault(emptyList())
         "hianime" -> runCatching { HiAnimeScraper.search(query) }.getOrDefault(emptyList())
+        "youtube" -> runCatching { YouTubeScraper.search(query) }.getOrDefault(emptyList())
         "animepahe" -> runCatching { AnimePaheScraper.search(query) }.getOrDefault(emptyList())
         "goojara" -> runCatching { GoojaraScraper.search(query) }.getOrDefault(emptyList())
         "cinemacity" -> runCatching { CinemacityScraper.search(query) }.getOrDefault(emptyList())
@@ -160,9 +176,6 @@ class CatalogRepository(
         "yts" -> runCatching { YTSScraper.search(query) }.getOrDefault(emptyList())
         "streamplay" -> runCatching { StreamPlayScraper.search(query) }.getOrDefault(emptyList())
         "allmovieland" -> runCatching { AllMovieLandScraper.search(query) }.getOrDefault(emptyList())
-        "bollyflix" -> runCatching { BollyflixScraper.search(query) }.getOrDefault(emptyList())
-        "moviesdrive" -> runCatching { MoviesDriveScraper.search(query) }.getOrDefault(emptyList())
-        "moviesmod" -> runCatching { MoviesmodScraper.search(query) }.getOrDefault(emptyList())
         else -> emptyList()
     }
 
@@ -171,18 +184,19 @@ class CatalogRepository(
         "hindmoviez" to "hindmoviez",
         "hdhub4u" to "hdhub4u",
         "vegamovies" to "vegamovies",
-        "youtube" to "youtube",
+        "bollyflix" to "bollyflix",
+        "moviesdrive" to "moviesdrive",
+        "moviesmod" to "moviesmod",
+        "netflixmirror" to "netflixmirror",
         "hianime" to "hianime",
+        "youtube" to "youtube",
         "animepahe" to "animepahe",
         "goojara" to "goojara",
         "cinemacity" to "cinemacity",
         "torrastream" to "torrastream",
         "yts" to "yts",
         "streamplay" to "streamplay",
-        "allmovieland" to "allmovieland",
-        "bollyflix" to "bollyflix",
-        "moviesdrive" to "moviesdrive",
-        "moviesmod" to "moviesmod"
+        "allmovieland" to "allmovieland"
     )
 
     /** Run only the built-in scrapers whose extensions are currently enabled. */
@@ -200,8 +214,12 @@ class CatalogRepository(
         "hindmoviez" -> HindMoviezScraper.search(query)
         "hdhub4u" -> HDHub4uScraper.search(query)
         "vegamovies" -> VegaMoviesScraper.search(query)
-        "youtube" -> YouTubeScraper.search(query)
+        "bollyflix" -> BollyflixScraper.search(query)
+        "moviesdrive" -> MoviesDriveScraper.search(query)
+        "moviesmod" -> MoviesmodScraper.search(query)
+        "netflixmirror" -> NetflixMirrorScraper.search(query)
         "hianime" -> HiAnimeScraper.search(query)
+        "youtube" -> YouTubeScraper.search(query)
         "animepahe" -> AnimePaheScraper.search(query)
         "goojara" -> GoojaraScraper.search(query)
         "cinemacity" -> CinemacityScraper.search(query)
@@ -209,16 +227,13 @@ class CatalogRepository(
         "yts" -> YTSScraper.search(query)
         "streamplay" -> StreamPlayScraper.search(query)
         "allmovieland" -> AllMovieLandScraper.search(query)
-        "bollyflix" -> BollyflixScraper.search(query)
-        "moviesdrive" -> MoviesDriveScraper.search(query)
-        "moviesmod" -> MoviesmodScraper.search(query)
         else -> emptyList()
     }
 
     private suspend fun runScraperSafe(name: String, scraper: suspend () -> List<Media>): List<Media> {
         return withContext(Dispatchers.IO) {
             runCatching {
-                val results = withTimeoutOrNull(6000) { scraper() } ?: emptyList()
+                val results = withTimeoutOrNull(10_000L) { scraper() } ?: emptyList()
                 Log.d("LEOVONIX_Search", "$name -> ${results.size} results")
                 results
             }.getOrElse { e ->
@@ -405,7 +420,7 @@ class CatalogRepository(
         if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
-                return withContext(Dispatchers.IO) {
+                val pluginSeasons = withContext(Dispatchers.IO) {
                     runCatching<List<Season>> {
                         val providerItemId = media.providerItemId?.split('|', limit = 2)
                         val type = providerItemId?.get(0) ?: "series"
@@ -425,40 +440,47 @@ class CatalogRepository(
                             seasonsMap.getOrPut(seasonNum) { mutableListOf() }.add(ep)
                         }
                         if (seasonsMap.isNotEmpty()) {
-                            val seasons = seasonsMap.map { (sNum, eps) ->
+                            seasonsMap.map { (sNum, eps) ->
                                 Season(seasonNumber = sNum, title = "Season $sNum", episodes = eps.sortedBy { it.episodeNumber })
                             }.sortedBy { it.seasonNumber }
-                            MediaRegistry.updateSeasons(media.id, seasons)
-                            return@runCatching seasons
-                        }
-                        emptyList()
+                        } else emptyList()
                     }.getOrDefault(emptyList())
+                }
+                if (pluginSeasons.isNotEmpty()) {
+                    MediaRegistry.updateSeasons(media.id, pluginSeasons)
+                    return pluginSeasons
                 }
             }
         }
 
         if (media.providerId == "cinemeta" && !media.providerItemId.isNullOrBlank()) {
-            return cinemetaProvider.getSeriesSeasons(media.providerItemId)
+            val seasons = runCatching { cinemetaProvider.getSeriesSeasons(media.providerItemId) }.getOrDefault(emptyList())
+            if (seasons.isNotEmpty()) {
+                MediaRegistry.updateSeasons(media.id, seasons)
+                return seasons
+            }
         }
 
         return fallbackScraperEpisodes(media)
     }
 
     private suspend fun fallbackScraperEpisodes(media: Media): List<Season> {
-        return when (normalizedId(media.providerId)) {
-            "hindmoviez" -> {
-                if (!media.providerItemId.isNullOrBlank()) {
-                    val seasons = HindMoviezScraper.loadEpisodes(media.providerItemId)
-                    if (seasons.isNotEmpty()) {
-                        MediaRegistry.updateSeasons(media.id, seasons)
-                        seasons
-                    } else emptyList()
-                } else emptyList()
-            }
-            "vegamovies" -> emptyList()
-            "hdhub4u" -> emptyList()
+        val target = media.providerItemId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val seasons = when (normalizedId(media.providerId)) {
+            "hindmoviez" -> runCatching { HindMoviezScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "hdhub4u" -> runCatching { HDHub4uScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "vegamovies" -> runCatching { VegaMoviesScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "bollyflix" -> runCatching { BollyflixScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "moviesmod" -> runCatching { MoviesmodScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "moviesdrive" -> runCatching { MoviesDriveScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "netflixmirror" -> runCatching { NetflixMirrorScraper.loadEpisodes(target) }.getOrDefault(emptyList())
+            "hianime" -> runCatching { HiAnimeScraper.loadEpisodes(target) }.getOrDefault(emptyList())
             else -> emptyList()
         }
+        if (seasons.isNotEmpty()) {
+            MediaRegistry.updateSeasons(media.id, seasons)
+        }
+        return seasons
     }
 
     suspend fun loadSeasonEpisodes(media: Media, seasonNumber: Int): List<Episode> {
@@ -471,7 +493,7 @@ class CatalogRepository(
         if (extension?.kind == ExtensionKind.PLUGIN_CS3) {
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
-                return withContext(Dispatchers.IO) {
+                val pluginEps = withContext(Dispatchers.IO) {
                     runCatching {
                         val providerItemId = media.providerItemId?.split('|', limit = 2)
                         val type = providerItemId?.get(0) ?: "series"
@@ -489,6 +511,7 @@ class CatalogRepository(
                         }.sortedBy { it.episodeNumber }
                     }.getOrDefault(emptyList())
                 }
+                if (pluginEps.isNotEmpty()) return pluginEps
             }
         }
 
@@ -542,7 +565,7 @@ class CatalogRepository(
     }
 
     /** Scraper providers that expose a direct `resolveStream(link, quality)` implementation. Order = fallback priority. */
-    private val directResolverIds = listOf("hindmoviez", "hdhub4u", "vegamovies", "bollyflix", "moviesmod", "moviesdrive")
+    private val directResolverIds = listOf("hindmoviez", "hdhub4u", "vegamovies", "bollyflix", "moviesmod", "moviesdrive", "netflixmirror", "hianime")
 
     private suspend fun fallbackResolve(media: Media, qualityKey: String): String? {
         val providerId = normalizedId(media.providerId)
@@ -569,13 +592,28 @@ class CatalogRepository(
 
             val matches: List<Pair<String, Media?>> = supervisorScope {
                 candidateProviders.map { pid ->
-                    async { pid to withTimeoutOrNull(8_000) { bestCrossSourceMatch(pid, searchTitle, media.year) } }
+                    async { pid to withTimeoutOrNull(9_000) { bestCrossSourceMatch(pid, searchTitle, media.year) } }
                 }.awaitAll()
             }
 
+            val targetSeason = media.seasonNumber
+            val targetEpisode = media.episodeNumber
+
             for ((pid, candidate) in matches) {
                 val link = candidate?.providerItemId?.takeIf { it.isNotBlank() } ?: continue
-                val url = withTimeoutOrNull(15_000) { resolveVia(pid, link, qualityKey) }
+                var epDataLink: String? = null
+                if (targetSeason != null && targetEpisode != null) {
+                    val seasons = withTimeoutOrNull(8_000) { fallbackScraperEpisodes(candidate.copy(providerId = pid)) }.orEmpty()
+                    val matchedSeason = seasons.firstOrNull { it.seasonNumber == targetSeason } ?: seasons.firstOrNull()
+                    val matchedEps = matchedSeason?.episodes?.ifEmpty {
+                        if (pid == "hindmoviez") runCatching { HindMoviezScraper.loadSeasonEpisodes(link, matchedSeason.seasonNumber) }.getOrDefault(emptyList())
+                        else emptyList()
+                    }.orEmpty()
+                    val matchedEp = matchedEps.firstOrNull { it.episodeNumber == targetEpisode }
+                        ?: matchedEps.getOrNull((targetEpisode - 1).coerceAtLeast(0))
+                    epDataLink = matchedEp?.data?.takeIf { it.isNotBlank() }
+                }
+                val url = withTimeoutOrNull(18_000) { resolveVia(pid, epDataLink ?: link, qualityKey) }
                 if (!url.isNullOrBlank()) {
                     Log.i("LEOVONIX_Resolve", "Cross-source fallback: '${media.title}' (${media.year}) resolved via $pid")
                     return cacheResolved(media, qualityKey, url)
@@ -602,6 +640,8 @@ class CatalogRepository(
             "bollyflix" -> BollyflixScraper.resolveStream(link, qualityKey)
             "moviesmod" -> MoviesmodScraper.resolveStream(link, qualityKey)
             "moviesdrive" -> MoviesDriveScraper.resolveStream(link, qualityKey)
+            "netflixmirror" -> NetflixMirrorScraper.resolveStream(link, qualityKey)
+            "hianime" -> HiAnimeScraper.resolveStream(link, qualityKey)
             else -> null
         }?.takeIf { it.isNotBlank() }
     } catch (e: CancellationException) {
@@ -754,9 +794,9 @@ class CatalogRepository(
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
 
         private const val SEARCH_TAG = "LEOVONIX_Search"
-        private const val CINEMETA_TIMEOUT_MS = 6_000L
-        private const val PROVIDER_SEARCH_TIMEOUT_MS = 7_000L
-        private const val SCRAPER_FALLBACK_TIMEOUT_MS = 6_000L
+        private const val CINEMETA_TIMEOUT_MS = 8_000L
+        private const val PROVIDER_SEARCH_TIMEOUT_MS = 12_000L
+        private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
 
         private val LEADING_NOISE_REGEX = Regex("""^\s*(?i:(?:free\s+)?download|watch(?:\s+online)?)\s+(?i:now\s+)?""")
         private val BRACKETED_REGEX = Regex("""\([^)]*\)|\[[^\]]*]|\{[^}]*\}""")

@@ -4,60 +4,168 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.Dns
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+data class HttpResult(
+    val code: Int,
+    val body: String,
+    val finalUrl: String,
+    val headers: Map<String, String> = emptyMap()
+) {
+    val contentType: String
+        get() = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value.orEmpty()
+}
 
 object Network {
     const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 LEOVONIX/1.0"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private const val MAX_RETRIES = 1
-    private const val BASE_DELAY_MS = 500L
+    private const val BASE_DELAY_MS = 400L
+
+    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    private val sessionCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            val host = url.host.lowercase()
+            val now = System.currentTimeMillis()
+            val list = cookieStore.getOrPut(host) { mutableListOf() }
+            synchronized(list) {
+                list.removeAll { it.expiresAt < now }
+                for (c in cookies) {
+                    list.removeAll { it.name == c.name && it.domain == c.domain && it.path == c.path }
+                    if (c.value.isNotEmpty() && c.expiresAt >= now) {
+                        list.add(c)
+                    }
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val host = url.host.lowercase()
+            val now = System.currentTimeMillis()
+            val matched = mutableListOf<Cookie>()
+            for ((storedHost, list) in cookieStore) {
+                if (host == storedHost || host.endsWith(".$storedHost") || storedHost.endsWith(".$host")) {
+                    synchronized(list) {
+                        list.removeAll { it.expiresAt < now }
+                        for (c in list) {
+                            if (c.matches(url) || host == storedHost || host.endsWith(".${c.domain.trimStart('.')}")) {
+                                matched.add(c)
+                            }
+                        }
+                    }
+                }
+            }
+            return matched.distinctBy { "${it.name}=${it.domain}" }
+        }
+    }
+
+    private val bootstrapClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(2, 2, TimeUnit.MINUTES))
+        .build()
+
+    private val dohResolver: Dns? = runCatching {
+        DnsOverHttps.Builder()
+            .client(bootstrapClient)
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1")
+            )
+            .includeIPv6(false)
+            .build()
+    }.getOrNull()
+
+    private val resilientDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            if (hostname == "localhost" || hostname == "127.0.0.1") {
+                return Dns.SYSTEM.lookup(hostname)
+            }
+            val doh = dohResolver
+            if (doh != null) {
+                val resolved = runCatching { doh.lookup(hostname) }.getOrNull()
+                if (!resolved.isNullOrEmpty()) return resolved
+            }
+            return try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (e: UnknownHostException) {
+                throw UnknownHostException("DNS lookup failed for $hostname (DoH & System)").initCause(e) as UnknownHostException
+            }
+        }
+    }
 
     val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(5, 2, TimeUnit.MINUTES))
+        .dns(resilientDns)
+        .cookieJar(sessionCookieJar)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
 
-    suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) { getTextWithRetry(url, headers, 0) }
+    fun cookiesForUrl(url: String): String {
+        val httpUrl = url.toHttpUrlOrNull() ?: return ""
+        return sessionCookieJar.loadForRequest(httpUrl)
+            .joinToString("; ") { "${it.name}=${it.value}" }
+    }
 
-    suspend fun getTextWithRetry(url: String, headers: Map<String, String>, attempt: Int): String {
+    suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) { getHttpResultWithRetry(url, headers, 0).body }
+
+    suspend fun getHttpResult(url: String, headers: Map<String, String> = emptyMap()): HttpResult =
+        withContext(Dispatchers.IO) { getHttpResultWithRetry(url, headers, 0) }
+
+    suspend fun getHttpResultWithRetry(url: String, headers: Map<String, String>, attempt: Int): HttpResult {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .header("Accept", "*/*")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Cache-Control", "no-cache")
         headers.forEach { (key, value) -> reqBuilder.header(key, value) }
 
         val call = client.newCall(reqBuilder.build())
         return try {
             call.execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val finalUrl = response.request.url.toString()
                 if (!response.isSuccessful) {
-                    val code = response.code
-                    if (attempt < MAX_RETRIES && (code == 429 || code >= 500 || code == 0)) {
-                        throw IOException("HTTP $code for $url")
-                    }
-                    throw IOException("HTTP $code for $url")
+                    throw IOException("HTTP ${response.code} for $url")
                 }
-                response.body?.string().orEmpty()
+                val respHeaders = mutableMapOf<String, String>()
+                for (name in response.headers.names()) {
+                    response.header(name)?.let { respHeaders[name] = it }
+                }
+                HttpResult(response.code, body, finalUrl, respHeaders)
             }
         } catch (e: Exception) {
             if (attempt < MAX_RETRIES) {
-                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 200).toLong()
-                delay(delay)
-                return getTextWithRetry(url, headers, attempt + 1)
+                val delayMs = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 150).toLong()
+                delay(delayMs)
+                return getHttpResultWithRetry(url, headers, attempt + 1)
             }
             throw e
         }
@@ -81,21 +189,35 @@ object Network {
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    val code = response.code
-                    if (attempt < MAX_RETRIES && (code == 429 || code >= 500 || code == 0)) {
-                        throw IOException("HTTP $code for $url")
-                    }
-                    throw IOException("HTTP $code for $url")
+                    throw IOException("HTTP ${response.code} for $url")
                 }
                 response.body?.string().orEmpty()
             }
         } catch (e: Exception) {
             if (attempt < MAX_RETRIES) {
-                val delay = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 200).toLong()
-                delay(delay)
+                val delayMs = BASE_DELAY_MS * (2L shl attempt) + (Math.random() * 150).toLong()
+                delay(delayMs)
                 return postJsonWithRetry(url, jsonBody, headers, attempt + 1)
             }
             throw e
         }
     }
+
+    suspend fun postForm(url: String, formFields: Map<String, String>, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val formBuilder = FormBody.Builder()
+            formFields.forEach { (k, v) -> formBuilder.add(k, v) }
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .post(formBuilder.build())
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "*/*")
+            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code} for $url")
+                }
+                response.body?.string().orEmpty()
+            }
+        }
 }

@@ -158,11 +158,25 @@ object MediaRegistry {
         }
     }
 
+    private val streamHeaders = ConcurrentHashMap<String, Map<String, String>>()
+
+    fun putStreamHeaders(url: String, headers: Map<String, String>) {
+        if (url.isBlank() || headers.isEmpty()) return
+        if (streamHeaders.size > 400) {
+            streamHeaders.clear()
+        }
+        streamHeaders[url] = headers.toMap()
+    }
+
+    fun getStreamHeaders(url: String): Map<String, String> =
+        streamHeaders[url] ?: emptyMap()
+
     fun clear() {
         items.clear()
         qualityStreams.clear()
         accessOrder.clear()
         qualityAccessOrder.clear()
+        streamHeaders.clear()
     }
 
     fun stats(): String = "Items: ${items.size}/${MAX_ITEMS}, Quality: ${qualityStreams.size}/${MAX_QUALITY_STREAMS}"

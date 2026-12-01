@@ -21,6 +21,21 @@ internal fun cleanText(raw: String, maxLength: Int = 600): String {
         .replace("&#8220;", "“")
         .replace("&#8221;", "”")
         .replace("&#038;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&hellip;", "…")
+        .replace("&rsquo;", "’")
+        .replace("&lsquo;", "‘")
+        .replace("&ldquo;", "“")
+        .replace("&rdquo;", "”")
+        .replace("&ndash;", "–")
+        .replace("&mdash;", "—")
+
+    // Decode hex HTML entities &#x1F;
+    text = Regex("""&#x([0-9a-fA-F]+);""").replace(text) { match ->
+        val code = match.groupValues[1].toIntOrNull(16) ?: return@replace match.value
+        runCatching { Char(code).toString() }.getOrDefault(match.value)
+    }
 
     // Decode any numeric HTML entities &#123;
     text = Regex("""&#(\d+);""").replace(text) { match ->
@@ -47,9 +62,22 @@ internal fun parseDurationMinutes(raw: String?): Int {
 internal fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
 internal fun absoluteUrl(base: String, value: String): String {
-    if (value.isBlank()) return value
-    if (value.startsWith("http://", true) || value.startsWith("https://", true)) return value
-    return runCatching { URI(base).resolve(value).toString() }.getOrDefault(value)
+    val v = value.trim()
+    if (v.isBlank()) return v
+    if (v.startsWith("http://", true) || v.startsWith("https://", true)) return v
+    if (v.startsWith("//")) {
+        val scheme = runCatching { URI(base).scheme }.getOrNull()?.takeIf { it.isNotBlank() } ?: "https"
+        return "$scheme:$v"
+    }
+    return runCatching { URI(base).resolve(v).toString() }.getOrElse {
+        val b = base.trimEnd('/')
+        if (v.startsWith("/")) {
+            val origin = Regex("""^(https?://[^/]+)""").find(b)?.groupValues?.get(1) ?: b
+            "$origin$v"
+        } else {
+            "$b/$v"
+        }
+    }
 }
 
 internal fun encodePath(path: String): String =
@@ -313,7 +341,8 @@ object StremioProvider {
             videoUrl = "",
             source = extension.name,
             providerId = extension.id,
-            providerItemId = "$type|$itemId"
+            providerItemId = "$type|$itemId",
+            isSeries = type == "series" || type == "anime"
         )
     }
 
@@ -324,12 +353,28 @@ object StremioProvider {
         val base = normalizeBase(extension.url.orEmpty())
         val root = JSONObject(Network.getText("$base/stream/$type/${encodePath(id)}.json"))
         val streams = root.optJSONArray("streams") ?: return null
+        val urls = mutableListOf<String>()
         for (index in 0 until streams.length()) {
             val stream = streams.optJSONObject(index) ?: continue
             val url = stream.optString("url").trim()
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) return url
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                val headersObj = stream.optJSONObject("behaviorHints")
+                    ?.optJSONObject("proxyHeaders")
+                    ?.optJSONObject("request")
+                if (headersObj != null) {
+                    val hdrMap = mutableMapOf<String, String>()
+                    headersObj.keys().forEach { k ->
+                        val v = headersObj.optString(k)
+                        if (v.isNotBlank()) hdrMap[k] = v
+                    }
+                    if (hdrMap.isNotEmpty()) MediaRegistry.putStreamHeaders(url, hdrMap)
+                }
+                urls += url
+            }
         }
-        return null
+        return urls.firstOrNull {
+            it.contains(".m3u8", true) || it.contains(".mp4", true) || it.contains(".mkv", true) || it.contains(".mpd", true)
+        } ?: urls.firstOrNull()
     }
 }
 

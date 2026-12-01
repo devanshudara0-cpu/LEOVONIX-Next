@@ -35,6 +35,7 @@ private val defaultEnabledIds = setOf(
     "vegamovies",
     "hdhub4u",
     "bollyflix",
+    "moviesmod",
     "netflixmirror",
     "hianime",
     "youtube",
@@ -295,7 +296,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
         url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Moviesmod.cs3",
-        enabled = false,
+        enabled = true,
         removable = false
     ),
     ExtensionInfo(

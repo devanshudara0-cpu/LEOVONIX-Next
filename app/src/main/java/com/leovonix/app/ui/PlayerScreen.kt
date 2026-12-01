@@ -232,6 +232,7 @@ fun PlayerScreen(
     var buffered by remember { mutableFloatStateOf(0f) }
     var speed by remember { mutableFloatStateOf(1f) }
     var quality by rememberSaveable { mutableStateOf("Auto") }
+    var savedPosition by rememberSaveable { mutableLongStateOf(0L) }
     var fitValue by rememberSaveable { mutableStateOf("fit") }
     var error by remember { mutableStateOf<String?>(null) }
     var resolving by remember(media.id) { mutableStateOf(true) }
@@ -242,6 +243,7 @@ fun PlayerScreen(
     var dragText by remember { mutableStateOf<String?>(null) }
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
     var audioTracks by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var qualitySwitchError by rememberSaveable { mutableStateOf<String?>(null) }
 
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
@@ -373,6 +375,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(exoPlayer, prefs.audioLanguage, prefs.subtitleLanguage, prefs.dataSaver, quality) {
+        if (exoPlayer.currentPosition > 0L) savedPosition = exoPlayer.currentPosition
         val requestedHeight = when (quality) {
             "1080p" -> 1080
             "720p" -> 720
@@ -389,6 +392,11 @@ fun PlayerScreen(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleLanguage == null)
             .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
             .build()
+        val saved = savedPosition
+        if (saved > 0L) {
+            exoPlayer.seekTo(saved)
+        }
+        qualitySwitchError = null
     }
 
     LaunchedEffect(exoPlayer, speed) {
@@ -818,16 +826,6 @@ Slider(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                        }) {
-                            Icon(
-                                Icons.Rounded.Replay10,
-                                contentDescription = "Rewind 10 seconds",
-                                tint = Color.White
-                            )
-                        }
-                        Spacer(Modifier.width(18.dp))
                         IconButton(
                             onClick = {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -842,16 +840,6 @@ Slider(
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = Midnight,
                                 modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(18.dp))
-                        IconButton(onClick = {
-                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
-                        }) {
-                            Icon(
-                                Icons.Rounded.Forward10,
-                                contentDescription = "Forward 10 seconds",
-                                tint = Color.White
                             )
                         }
                     }

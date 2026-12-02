@@ -29,6 +29,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.media3.datasource.HttpDataSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -220,7 +229,9 @@ fun PlayerScreen(
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 180_000, 2_000, 4_000)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            // 4K bitrates make a time-only buffer (180 s) huge; cap by size so it cannot exhaust the heap.
+            .setTargetBufferBytes(96 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
     }
     val exoPlayer = remember(media.id) {
@@ -228,6 +239,16 @@ fun PlayerScreen(
             .setRenderersFactory(renderersFactory)
             .setLoadControl(loadControl)
             .build()
+            .also { player ->
+                // Unlock full 4K from the very first prepare(): lift the cap to 3840x2160, drop the "stay within
+                // the screen size" viewport limit (what pins adaptive HLS/DASH ladders to ~1080p on 1080p phones)
+                // and prefer the highest bitrate the device can decode.
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setMaxVideoSize(3840, 2160)
+                    .clearViewportSizeConstraints()
+                    .setForceHighestSupportedBitrate(true)
+                    .build()
+            }
     }
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -254,6 +275,8 @@ fun PlayerScreen(
     var resolvedStreams by remember(media.id) { mutableStateOf<ResolvedStreams?>(null) }
     var candidateIndex by remember(media.id) { mutableIntStateOf(0) }
     var positionRetryCount by remember(media.id) { mutableIntStateOf(0) }
+    var showSources by remember(media.id) { mutableStateOf(false) }
+    var failedCandidates by remember(media.id) { mutableStateOf<Set<Int>>(emptySet()) }
 
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
@@ -324,15 +347,20 @@ fun PlayerScreen(
                     return
                 }
                 val list = resolvedStreams?.candidates.orEmpty()
-                if (candidateIndex + 1 < list.size) {
-                    val nextIdx = candidateIndex + 1
+                val failedIdx = candidateIndex
+                val failedNow = failedCandidates + failedIdx
+                failedCandidates = failedNow
+                // Next source that has not failed yet: later ones first, then wrap around to earlier ones.
+                val nextIdx = (failedIdx + 1 until list.size).firstOrNull { it !in failedNow }
+                    ?: (0 until failedIdx).firstOrNull { it !in failedNow }
+                if (nextIdx != null) {
                     candidateIndex = nextIdx
                     positionRetryCount = 0
                     isBuffering = true
                     error = null
                     android.widget.Toast.makeText(
                         context,
-                        "Switching to stream ${nextIdx + 1}/${list.size}…",
+                        "Source ${failedIdx + 1} failed (${describePlaybackError(playerError)}) – trying ${nextIdx + 1}/${list.size}…",
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                     return
@@ -341,7 +369,7 @@ fun PlayerScreen(
                     allowYouTubeEmbedFallback = true
                     return
                 }
-                error = "All ${list.size.coerceAtLeast(1)} source(s) failed: ${playerError.localizedMessage ?: "Stream unavailable."}"
+                error = "All ${list.size.coerceAtLeast(1)} source(s) failed: ${describePlaybackError(playerError)} (${playerError.localizedMessage ?: "Stream unavailable."})"
                 isBuffering = false
                 resolving = false
                 controlsVisible = true
@@ -385,16 +413,19 @@ fun PlayerScreen(
         }
 
         resolvedStreams = result
+        failedCandidates = emptySet()
         candidateIndex = 0
         resolving = false
     }
 
     LaunchedEffect(exoPlayer, resolvedStreams, candidateIndex) {
         val currentResolved = resolvedStreams ?: return@LaunchedEffect
-        val candidate = currentResolved.candidates.getOrNull(candidateIndex) ?: return@LaunchedEffect
+        val rawCandidate = currentResolved.candidates.getOrNull(candidateIndex) ?: return@LaunchedEffect
 
         val currentSeek = exoPlayer.currentPosition.takeIf { it > 1000L } ?: 0L
-        val headers = getProviderHeaders(media.providerId ?: media.source, candidate)
+        val headers = getProviderHeaders(media.providerId ?: media.source, rawCandidate)
+        // URLs without a telling extension: sniff Content-Type / first bytes so HLS & DASH are not opened as MP4.
+        val candidate = withDetectedKind(rawCandidate, headers)
 
         val api = APIHolder.getApiFromNameNull(candidate.providerApiName ?: candidate.source)
         val dummyLink = if (api != null && candidate.url.isNotBlank()) {
@@ -511,9 +542,10 @@ fun PlayerScreen(
             "1080p" -> 1080
             "720p" -> 720
             "480p" -> 480
-            else -> Int.MAX_VALUE
+            else -> 2160
         }
         val maxHeight = if (prefs.dataSaver) minOf(requestedHeight, 480) else requestedHeight
+        val maxWidth = if (maxHeight >= 2160) 3840 else Int.MAX_VALUE
         val audioLanguage = if (prefs.audioLanguage == "original") null else prefs.audioLanguage
         val subtitleLanguage = if (prefs.subtitleLanguage == "off") null else prefs.subtitleLanguage
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -521,7 +553,9 @@ fun PlayerScreen(
             .setPreferredTextLanguage(subtitleLanguage)
             .setSelectUndeterminedTextLanguage(subtitleLanguage != null)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleLanguage == null)
-            .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+            .setMaxVideoSize(maxWidth, maxHeight)
+            .clearViewportSizeConstraints()
+            .setForceHighestSupportedBitrate(!prefs.dataSaver)
             .build()
         val saved = savedPosition
         if (saved > 0L) {
@@ -861,6 +895,17 @@ fun PlayerScreen(
                             }
                         }
                     )
+                    if (!resolvedStreams?.candidates.isNullOrEmpty()) {
+                        TextButton(
+                            onClick = { showSources = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sources", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                     val availableSubs = buildList {
                         add("off" to "Off")
                         add("en" to "English")
@@ -1027,7 +1072,147 @@ Slider(
                 }
             }
         }
+
+        if (showSources) {
+            SourcesPanel(
+                candidates = resolvedStreams?.candidates.orEmpty(),
+                activeIndex = candidateIndex,
+                failed = failedCandidates,
+                onSelect = { idx ->
+                    showSources = false
+                    failedCandidates = failedCandidates - idx
+                    if (idx != candidateIndex) {
+                        candidateIndex = idx
+                        positionRetryCount = 0
+                        error = null
+                        android.widget.Toast.makeText(
+                            context,
+                            "Switching to source ${idx + 1}/${resolvedStreams?.candidates?.size ?: 0}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onDismiss = { showSources = false }
+            )
+        }
     }
+}
+
+/** In-player bottom sheet (no extra window, so immersive fullscreen playback is not disturbed). */
+@Composable
+private fun SourcesPanel(
+    candidates: List<StreamCandidate>,
+    activeIndex: Int,
+    failed: Set<Int>,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val configuration = LocalConfiguration.current
+    val maxSheetHeight = (configuration.screenHeightDp * 0.8f).dp
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    BackHandler { onDismiss() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(if (landscape) 0.6f else 1f)
+                .heightIn(max = maxSheetHeight)
+                .pointerInput(Unit) { detectTapGestures(onTap = { }) },
+            color = CardSurface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        ) {
+            Column(modifier = Modifier.navigationBarsPadding()) {
+                Text(
+                    text = "Sources",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)
+                )
+                Text(
+                    text = "${candidates.size} available • tap to switch",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
+                )
+                LazyColumn {
+                    itemsIndexed(candidates) { idx, c ->
+                        val isActive = idx == activeIndex
+                        val isFailed = idx in failed
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(idx) }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = c.name.ifBlank { c.source },
+                                    color = if (isFailed) TextSecondary else TextPrimary,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val format = when (c.kind) {
+                                    StreamKind.M3U8 -> "HLS"
+                                    StreamKind.DASH -> "DASH"
+                                    StreamKind.VIDEO -> "Direct"
+                                }
+                                Text(
+                                    text = listOf(c.qualityLabel, format).filter { it.isNotBlank() }.joinToString(" • "),
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            when {
+                                isActive -> Icon(Icons.Rounded.Check, contentDescription = "Playing", tint = NeonCyan)
+                                isFailed -> Text("Failed", color = Color(0xFFFF6B6B), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Short human-readable reason for a playback failure (HTTP status, timeout, format, decoder...). */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun describePlaybackError(e: PlaybackException): String {
+    var t: Throwable? = e
+    while (t != null) {
+        if (t is HttpDataSource.InvalidResponseCodeException) return "HTTP ${t.responseCode}"
+        t = t.cause
+    }
+    return when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "network timeout"
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "no connection"
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> "unsupported format"
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "decoder error"
+        else -> e.errorCodeName
+    }
+}
+
+/**
+ * For stream URLs with no telling extension, ask the server (same headers ExoPlayer will use) whether this is
+ * HLS, DASH or a plain file, so an extension-less .m3u8 is not opened as progressive ("Source error").
+ */
+private suspend fun withDetectedKind(candidate: StreamCandidate, headers: Map<String, String>): StreamCandidate {
+    if (candidate.kind != StreamKind.VIDEO || candidate.drm != null || candidate.playlistSlices.isNotEmpty()) return candidate
+    val url = candidate.url
+    val path = url.substringBefore('?').lowercase()
+    val known = listOf(".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts")
+    if (known.any { path.endsWith(it) } || url.contains(".m3u8", true) || url.contains(".mpd", true)) return candidate
+    val sniffed = Network.sniffStreamKind(url, headers) ?: return candidate
+    return if (sniffed == candidate.kind) candidate else candidate.copy(kind = sniffed)
 }
 
 @Composable

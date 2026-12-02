@@ -170,6 +170,48 @@ object Network {
             .joinToString("; ") { "${it.name}=${it.value}" }
     }
 
+    private val streamKindCache = ConcurrentHashMap<String, StreamKind>()
+
+    /**
+     * Detects HLS / DASH / progressive for stream URLs without a telling extension by reading the
+     * Content-Type and the first bytes of the response (sent with the headers ExoPlayer will use).
+     * Returns null when it cannot tell, so the caller keeps its own guess.
+     */
+    suspend fun sniffStreamKind(url: String, headers: Map<String, String>): StreamKind? =
+        withContext(Dispatchers.IO) {
+            streamKindCache[url]?.let { return@withContext it }
+            val httpUrl = url.toHttpUrlOrNull() ?: return@withContext null
+            val request = Request.Builder()
+                .url(httpUrl)
+                .header("Range", "bytes=0-2047")
+                .apply {
+                    headers.forEach { (k, v) ->
+                        if (v.isNotBlank() && !k.equals("Range", ignoreCase = true)) header(k, v)
+                    }
+                }
+                .build()
+            val probe = client.newBuilder()
+                .callTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+            val kind = runCatching {
+                probe.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val type = resp.header("Content-Type").orEmpty().lowercase()
+                    val head = String(resp.peekBody(2048L).bytes(), Charsets.ISO_8859_1)
+                    when {
+                        head.contains("#EXTM3U") || type.contains("mpegurl") -> StreamKind.M3U8
+                        head.contains("<MPD", ignoreCase = true) || type.contains("dash+xml") -> StreamKind.DASH
+                        type.startsWith("video/") || type.contains("octet-stream") ||
+                            type.contains("matroska") || type.contains("mp4") -> StreamKind.VIDEO
+                        else -> null
+                    }
+                }
+            }.getOrNull()
+            if (kind != null) streamKindCache[url] = kind
+            kind
+        }
+
     suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
         withContext(Dispatchers.IO) { getHttpResultWithRetry(url, headers, 0).body }
 

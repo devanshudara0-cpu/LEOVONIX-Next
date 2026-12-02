@@ -573,6 +573,17 @@ class CatalogRepository(
      * Multi-candidate resolver returning ranked StreamCandidates + SubtitleCandidates + provider diagnostics.
      */
     suspend fun resolveStreams(media: Media, preferredQuality: String = "Auto"): ResolvedStreams {
+        val raw = resolveStreamsUnsorted(media, preferredQuality)
+        if (raw.candidates.isEmpty()) return raw
+        return ResolvedStreams(
+            candidates = organizeCandidates(raw.candidates, preferredQuality),
+            subtitles = raw.subtitles,
+            providerUsed = raw.providerUsed,
+            errors = raw.errors
+        )
+    }
+
+    private suspend fun resolveStreamsUnsorted(media: Media, preferredQuality: String): ResolvedStreams {
         val qualityKey = if (preferredQuality == "Auto" || preferredQuality.isBlank()) "Auto" else preferredQuality
 
         MediaRegistry.getResolvedStreams(media.id, qualityKey)?.takeIf { it.candidates.isNotEmpty() }?.let {
@@ -992,6 +1003,84 @@ class CatalogRepository(
             synopsis.contains(query, ignoreCase = true)
 
     companion object {
+        private val RES_2160 = Regex("(?<![a-z0-9])(2160p?|4k|uhd)(?![a-z0-9])")
+        private val RES_1440 = Regex("(?<![a-z0-9])1440p?(?![a-z0-9])")
+        private val RES_1080 = Regex("(?<![a-z0-9])1080p?(?![a-z0-9])")
+        private val RES_720 = Regex("(?<![a-z0-9])720p?(?![a-z0-9])")
+        private val RES_480 = Regex("(?<![a-z0-9])480p?(?![a-z0-9])")
+        private val RES_360 = Regex("(?<![a-z0-9])360p?(?![a-z0-9])")
+
+        /** Resolution bucket (2160/1440/1080/720/480/360) of a source, or 0 when unknown. */
+        fun resolutionOf(c: StreamCandidate): Int {
+            fun bucket(h: Int): Int = when {
+                h >= 2000 -> 2160
+                h >= 1300 -> 1440
+                h >= 1000 -> 1080
+                h >= 650 -> 720
+                h >= 420 -> 480
+                h > 0 -> 360
+                else -> 0
+            }
+            // 400 is CloudStream's Qualities.Unknown, not a real 400p.
+            if (c.quality > 0 && c.quality != 400) return bucket(c.quality)
+            val text = "${c.name} ${c.qualityLabel} ${c.url}".lowercase()
+            return when {
+                RES_2160.containsMatchIn(text) -> 2160
+                RES_1440.containsMatchIn(text) -> 1440
+                RES_1080.containsMatchIn(text) -> 1080
+                RES_720.containsMatchIn(text) -> 720
+                RES_480.containsMatchIn(text) -> 480
+                RES_360.containsMatchIn(text) -> 360
+                else -> 0
+            }
+        }
+
+        fun resolutionLabel(height: Int): String = when (height) {
+            2160 -> "4K / 2160p"
+            1440 -> "1440p"
+            1080 -> "1080p"
+            720 -> "720p"
+            480 -> "480p"
+            360 -> "360p"
+            else -> ""
+        }
+
+        /**
+         * Labels every source clearly (4K / 2160p, 1440p, 1080p, 720p, 480p) and sorts highest resolution first.
+         * A specific preference ("1080p"...) pins that resolution to the top; "Auto" / "4K" is pure highest-first.
+         * HLS/DASH masters with unknown resolution are labelled "Adaptive" and ranked like 1080p.
+         */
+        fun organizeCandidates(candidates: List<StreamCandidate>, preferredQuality: String): List<StreamCandidate> {
+            val target = when {
+                preferredQuality.contains("1440") -> 1440
+                preferredQuality.contains("1080") -> 1080
+                preferredQuality.contains("720") -> 720
+                preferredQuality.contains("480") -> 480
+                preferredQuality.contains("360") -> 360
+                else -> 0
+            }
+            fun kindRank(c: StreamCandidate): Int = when (c.kind) {
+                StreamKind.M3U8 -> 3
+                StreamKind.DASH -> 2
+                StreamKind.VIDEO -> 1
+            }
+            val labeled = candidates.map { c ->
+                val h = resolutionOf(c)
+                val label = when {
+                    h > 0 -> resolutionLabel(h)
+                    c.kind != StreamKind.VIDEO -> "Adaptive"
+                    else -> c.qualityLabel
+                }
+                c.copy(quality = if (h > 0) h else c.quality, qualityLabel = label) to h
+            }
+            return labeled.sortedWith(
+                compareByDescending<Pair<StreamCandidate, Int>> { (c, h) ->
+                    val key = if (h == 0 && c.kind != StreamKind.VIDEO) 1080 else h
+                    if (target != 0 && key == target) 10_000 + key else key
+                }.thenByDescending { (c, _) -> kindRank(c) }
+            ).map { it.first }
+        }
+
         private val YEAR_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
 

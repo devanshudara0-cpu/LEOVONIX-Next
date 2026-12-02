@@ -164,3 +164,13 @@
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -keep class com.google.gson.** { *; }
 -dontwarn com.google.gson.**
+
+# UI & AndroidX runtime classes referenced inside .cs3 plugins
+-keep class androidx.appcompat.** { *; }
+-dontwarn androidx.appcompat.**
+-keep class androidx.fragment.** { *; }
+-dontwarn androidx.fragment.**
+-keep class com.google.android.material.** { *; }
+-dontwarn com.google.android.material.**
+-keep class androidx.core.view.** { *; }
+-keep class androidx.core.graphics.** { *; }

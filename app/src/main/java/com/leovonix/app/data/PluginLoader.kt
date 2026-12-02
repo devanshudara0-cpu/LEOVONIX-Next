@@ -39,8 +39,11 @@ class PluginLoader(
     val context: Context,
     private val client: OkHttpClient = Network.client
 ) {
+    class PluginNotPublishedException(message: String) : Exception(message)
+
     private val pluginCache = ConcurrentHashMap<String, CloudStreamPluginApi>()
     private val loadErrors = ConcurrentHashMap<String, String>()
+    private val unavailableIds = ConcurrentHashMap.newKeySet<String>()
     private val downloadLocks = ConcurrentHashMap<String, Mutex>()
     private val pluginDir: File = File(context.filesDir, "plugins").apply { mkdirs() }
 
@@ -106,6 +109,8 @@ class PluginLoader(
 
     fun lastError(extensionId: String): String? = loadErrors[extensionId.lowercase()]
 
+    fun isUnavailable(extensionId: String): Boolean = unavailableIds.contains(extensionId.lowercase())
+
     fun loadedPluginCount(): Int = PluginManager.plugins.size
 
     fun getLoadedPlugin(extensionId: String): CloudStreamPluginApi? =
@@ -114,10 +119,12 @@ class PluginLoader(
     suspend fun loadPlugin(extension: ExtensionInfo): PluginApi? {
         val key = extension.id.lowercase()
         pluginCache[key]?.let { return it }
+        if (unavailableIds.contains(key)) return null
 
         val mutex = downloadLocks.getOrPut(key) { Mutex() }
         return mutex.withLock {
             pluginCache[key]?.let { return@withLock it }
+            if (unavailableIds.contains(key)) return@withLock null
 
             withContext(Dispatchers.IO) {
                 try {
@@ -147,9 +154,15 @@ class PluginLoader(
 
                     val apiWrapper = CloudStreamPluginApi(extension, primaryApi, record)
                     loadErrors.remove(key)
+                    unavailableIds.remove(key)
                     pluginCache[key] = apiWrapper
-                    Log.i(TAG, "Ready .cs3 plugin ${extension.id} -> MainAPI='${primaryApi.name}' (${primaryApi.mainUrl})")
+                    Log.i(TAG, "Ready plugin ${extension.id} -> MainAPI='${primaryApi.name}' (${primaryApi.mainUrl})")
                     apiWrapper
+                } catch (e: PluginNotPublishedException) {
+                    unavailableIds.add(key)
+                    loadErrors.remove(key)
+                    Log.i(TAG, "Skipping ${extension.id}: ${e.message}")
+                    null
                 } catch (t: Throwable) {
                     val root = t.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
                     val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}$root"
@@ -173,7 +186,7 @@ class PluginLoader(
 
     private suspend fun downloadPlugin(extension: ExtensionInfo): File = withContext(Dispatchers.IO) {
         val url = extension.url?.takeIf { it.isNotBlank() }
-            ?: throw IllegalArgumentException("Extension ${extension.id} has no download URL")
+            ?: throw PluginNotPublishedException("Extension ${extension.id} has no download URL")
         val sanitizedId = extension.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val fileName = "$sanitizedId.cs3"
         pluginDir.mkdirs()
@@ -191,7 +204,7 @@ class PluginLoader(
                 runCatching { targetFile.setWritable(false, false); targetFile.setReadOnly() }
                 return@withContext targetFile
             }
-            // Stale version or hash mismatch: make writable before deleting (Android 14+ read-only)
+            // Stale version or hash mismatch: delete old read-only file before downloading new one
             runCatching { targetFile.setWritable(true, false) }
             targetFile.delete()
         }
@@ -202,6 +215,9 @@ class PluginLoader(
             .build()
 
         client.newCall(request).execute().use { response ->
+            if (response.code == 404 || response.code == 410) {
+                throw PluginNotPublishedException("Remote archive not published (HTTP ${response.code}) for ${targetFile.name}")
+            }
             if (!response.isSuccessful) {
                 throw IllegalStateException("HTTP ${response.code} downloading ${targetFile.name}")
             }
@@ -210,12 +226,16 @@ class PluginLoader(
             if (bytes.size < 64 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte()) {
                 throw IllegalStateException("Invalid .cs3 zip payload (${bytes.size} bytes) for ${targetFile.name}")
             }
-            val tempFile = File(pluginDir, "$fileName.tmp")
-            tempFile.writeBytes(bytes)
             if (targetFile.exists()) {
                 runCatching { targetFile.setWritable(true, false) }
                 targetFile.delete()
             }
+            val tempFile = File(pluginDir, "$fileName.tmp")
+            if (tempFile.exists()) {
+                runCatching { tempFile.setWritable(true, false) }
+                tempFile.delete()
+            }
+            tempFile.writeBytes(bytes)
             if (!tempFile.renameTo(targetFile)) {
                 tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
@@ -226,7 +246,7 @@ class PluginLoader(
             } else if (computedHash != null && !computedHash.equals(expectedHash, ignoreCase = true)) {
                 Log.w(TAG, "Hash mismatch after downloading ${targetFile.name}: expected $expectedHash, got $computedHash")
             }
-            // Android 14+ requires dynamically loaded DEX/CS3 files to be read-only inside internal storage
+            // Android 14/15/16+ requires dynamically loaded DEX/CS3 files to be read-only inside filesDir/plugins/
             runCatching { targetFile.setWritable(false, false) }
             runCatching { targetFile.setReadOnly() }
             targetFile
@@ -499,9 +519,10 @@ class PluginLoader(
     fun clearCache() {
         pluginCache.clear()
         loadErrors.clear()
+        unavailableIds.clear()
         PluginManager.plugins.keys.toList().forEach { PluginManager.unloadPlugin(it) }
         pluginDir.listFiles()?.forEach { file ->
-            runCatching { file.setWritable(true) }
+            runCatching { file.setWritable(true, false) }
             file.delete()
         }
     }

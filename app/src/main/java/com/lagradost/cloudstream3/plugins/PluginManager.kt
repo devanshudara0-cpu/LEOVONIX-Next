@@ -17,9 +17,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
 import java.io.InputStreamReader
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+import org.json.JSONObject
 
 @Serializable
 data class PluginData(
@@ -155,15 +158,17 @@ object PluginManager {
 
             var manifestFromZip: BasePlugin.Manifest? = null
             var hasDex = false
+            var dexPluginCandidates: List<String> = emptyList()
             ZipFile(safeFile).use { zip ->
-                hasDex = zip.getEntry("classes.dex") != null
+                val entries = zip.entries().asSequence().toList()
+                hasDex = entries.any { it.name.startsWith("classes") && it.name.endsWith(".dex") }
                 val manifestEntry = zip.getEntry("manifest.json")
                 if (manifestEntry != null) {
-                    zip.getInputStream(manifestEntry).use { stream ->
-                        InputStreamReader(stream).use { reader ->
-                            manifestFromZip = parseJson<BasePlugin.Manifest>(reader.readText())
-                        }
-                    }
+                    val rawManifest = zip.getInputStream(manifestEntry).bufferedReader().use { it.readText() }
+                    manifestFromZip = parseManifestSafe(rawManifest)
+                }
+                if (hasDex && (manifestFromZip == null || manifestFromZip?.pluginClassName.isNullOrBlank())) {
+                    dexPluginCandidates = findPluginClassesInDex(zip)
                 }
             }
             if (!hasDex) {
@@ -173,28 +178,77 @@ object PluginManager {
                 return@withLock null
             }
 
+            // Re-assert read-only right before initializing PathClassLoader (Android 14/15/16+)
+            runCatching { safeFile.setWritable(false, false) }
+            runCatching { safeFile.setReadOnly() }
+
             val loader = PathClassLoader(canonicalPath, context.classLoader)
-            val manifest: BasePlugin.Manifest = manifestFromZip ?: loader.getResourceAsStream("manifest.json")?.use { stream ->
-                InputStreamReader(stream).use { reader ->
-                    parseJson<BasePlugin.Manifest>(reader.readText())
+            val manifest: BasePlugin.Manifest = manifestFromZip
+                ?: loader.getResourceAsStream("manifest.json")?.use { stream ->
+                    parseManifestSafe(InputStreamReader(stream).use { it.readText() })
                 }
-            } ?: run {
-                val msg = "No manifest.json in ${safeFile.name}"
-                lastLoadErrors[file.absolutePath] = msg
-                Log.w(TAG, msg)
-                return@withLock null
+                ?: BasePlugin.Manifest().apply { name = internalName.ifBlank { safeFile.nameWithoutExtension } }
+
+            val candidateClasses = linkedSetOf<String>().apply {
+                manifest.pluginClassName?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                if (isEmpty() || manifestFromZip == null) {
+                    if (dexPluginCandidates.isEmpty()) {
+                        ZipFile(safeFile).use { zip -> dexPluginCandidates = findPluginClassesInDex(zip) }
+                    }
+                    addAll(dexPluginCandidates)
+                }
             }
 
-            val pluginClassName = manifest.pluginClassName?.takeIf { it.isNotBlank() } ?: run {
-                val msg = "manifest.json missing pluginClassName in ${safeFile.name}"
-                lastLoadErrors[file.absolutePath] = msg
-                Log.w(TAG, msg)
-                return@withLock null
+            var loadedPlugin: BasePlugin? = null
+            var resolvedClassName: String? = null
+            var firstFailure: Throwable? = null
+
+            for (className in candidateClasses) {
+                try {
+                    val loadedClass = loader.loadClass(className)
+                    val instance = loadedClass.getDeclaredConstructor().newInstance() as? BasePlugin
+                    if (instance != null) {
+                        loadedPlugin = instance
+                        resolvedClassName = className
+                        break
+                    }
+                } catch (t: Throwable) {
+                    if (firstFailure == null) firstFailure = t
+                    Log.w(TAG, "Entry class '$className' failed in ${safeFile.name}: ${t.javaClass.simpleName}: ${t.message}")
+                }
             }
 
-            val loadedClass = loader.loadClass(pluginClassName)
-            val pluginInstance = loadedClass.getDeclaredConstructor().newInstance() as? BasePlugin
-                ?: throw IllegalStateException("$pluginClassName does not extend BasePlugin")
+            // If manifest.json's pluginClassName failed, inspect DEX classes inside .cs3 for any Plugin/BasePlugin subclass
+            if (loadedPlugin == null) {
+                val discovered = if (dexPluginCandidates.isNotEmpty()) {
+                    dexPluginCandidates
+                } else {
+                    ZipFile(safeFile).use { zip -> findPluginClassesInDex(zip) }
+                }
+                for (className in discovered) {
+                    if (className in candidateClasses) continue
+                    try {
+                        val loadedClass = loader.loadClass(className)
+                        val instance = loadedClass.getDeclaredConstructor().newInstance() as? BasePlugin
+                        if (instance != null) {
+                            loadedPlugin = instance
+                            resolvedClassName = className
+                            Log.i(TAG, "Recovered plugin class '$className' via DEX scan for ${safeFile.name}")
+                            break
+                        }
+                    } catch (t: Throwable) {
+                        if (firstFailure == null) firstFailure = t
+                        Log.w(TAG, "DEX-scanned class '$className' failed in ${safeFile.name}: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                }
+            }
+
+            val pluginInstance = loadedPlugin ?: throw (
+                firstFailure ?: ClassNotFoundException("No Plugin/BasePlugin entry class found in ${safeFile.name}")
+            )
+            if (manifest.pluginClassName.isNullOrBlank() && !resolvedClassName.isNullOrBlank()) {
+                manifest.pluginClassName = resolvedClassName
+            }
 
             pluginInstance.filename = canonicalPath
 
@@ -252,7 +306,7 @@ object PluginManager {
             plugins[canonicalPath] = record
             Log.i(
                 TAG,
-                "Loaded .cs3 plugin '${data.internalName}' (${apisAfter.size} MainAPIs, ${extractorsAfter.size} Extractors)"
+                "Loaded .cs3 plugin '${data.internalName}' via '${resolvedClassName}' (${apisAfter.size} MainAPIs, ${extractorsAfter.size} Extractors)"
             )
             record
         } catch (t: Throwable) {
@@ -268,6 +322,85 @@ object PluginManager {
         } finally {
             currentlyLoading = null
         }
+    }
+
+    private fun parseManifestSafe(raw: String): BasePlugin.Manifest? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            BasePlugin.Manifest().apply {
+                name = obj.optString("name", "").ifBlank { null }
+                pluginClassName = obj.optString("pluginClassName", "").ifBlank { null }
+                requiresResources = obj.optBoolean("requiresResources", false)
+                version = if (obj.has("version") && !obj.isNull("version")) obj.optInt("version") else null
+            }
+        }.recoverCatching {
+            parseJson<BasePlugin.Manifest>(raw)
+        }.getOrNull()
+    }
+
+    /**
+     * Inspects classes*.dex inside a .cs3 zip archive to find any classes directly extending
+     * com.lagradost.cloudstream3.plugins.Plugin or BasePlugin.
+     */
+    private fun findPluginClassesInDex(zip: ZipFile): List<String> {
+        val found = linkedSetOf<String>()
+        val targetSuperDescriptors = setOf(
+            "Lcom/lagradost/cloudstream3/plugins/Plugin;",
+            "Lcom/lagradost/cloudstream3/plugins/BasePlugin;"
+        )
+        val dexEntries = zip.entries().asSequence()
+            .filter { it.name.startsWith("classes") && it.name.endsWith(".dex") }
+            .sortedBy { it.name }
+            .toList()
+
+        for (entry in dexEntries) {
+            runCatching {
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                if (bytes.size < 112) return@runCatching
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                val stringIdsSize = buf.getInt(56)
+                val stringIdsOff = buf.getInt(60)
+                val typeIdsSize = buf.getInt(64)
+                val typeIdsOff = buf.getInt(68)
+                val classDefsSize = buf.getInt(96)
+                val classDefsOff = buf.getInt(100)
+
+                fun readString(idx: Int): String? {
+                    if (idx !in 0 until stringIdsSize) return null
+                    var pos = buf.getInt(stringIdsOff + idx * 4)
+                    if (pos < 0 || pos >= bytes.size) return null
+                    // Skip ULEB128 utf16 length
+                    while (pos < bytes.size && (bytes[pos].toInt() and 0x80) != 0) pos++
+                    pos++
+                    var end = pos
+                    while (end < bytes.size && bytes[end] != 0.toByte()) end++
+                    return if (pos <= bytes.size) String(bytes, pos, end - pos, Charsets.UTF_8) else null
+                }
+
+                fun readType(typeIdx: Int): String? {
+                    if (typeIdx !in 0 until typeIdsSize) return null
+                    val strIdx = buf.getInt(typeIdsOff + typeIdx * 4)
+                    return readString(strIdx)
+                }
+
+                for (i in 0 until classDefsSize) {
+                    val base = classDefsOff + i * 32
+                    if (base + 12 > bytes.size) break
+                    val classIdx = buf.getInt(base)
+                    val superIdx = buf.getInt(base + 8)
+                    val superDesc = readType(superIdx) ?: continue
+                    if (superDesc in targetSuperDescriptors) {
+                        val clsDesc = readType(classIdx) ?: continue
+                        if (clsDesc.startsWith("L") && clsDesc.endsWith(";")) {
+                            found.add(clsDesc.substring(1, clsDesc.length - 1).replace('/', '.'))
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "DEX inspection failed for ${entry.name}: ${err.message}")
+            }
+        }
+        return found.toList()
     }
 
     fun unloadPlugin(filePath: String) {

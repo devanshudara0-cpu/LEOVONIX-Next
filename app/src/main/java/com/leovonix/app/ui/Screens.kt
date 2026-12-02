@@ -423,8 +423,6 @@ private fun SearchScreen(
     var selectedGenre by rememberSaveable { mutableStateOf("All") }
     var remoteResults by remember { mutableStateOf<List<Media>>(emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
-    var remoteError by remember { mutableStateOf<String?>(null) }
-    var sourceStatus by remember { mutableStateOf<String?>(null) }
     var streamComplete by remember { mutableStateOf(false) }
     val filters = remember {
         listOf("All", "Movies", "Web Series", "Anime", "4K Movies", "Bollywood & Hindi", "Global")
@@ -441,22 +439,40 @@ private fun SearchScreen(
     }
 
     val results = remember(remoteResults, selectedGenre, query) {
-        if (query.trim().length < 2) emptyList()
-        else remoteResults
-            .filter { !it.posterUrl.contains("picsum.photos") }
-            .filter { matchesFilter(it, selectedGenre) }
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            emptyList()
+        } else {
+            val filtered = remoteResults
+                .filter { !it.posterUrl.contains("picsum.photos") }
+                .filter { matchesFilter(it, selectedGenre) }
+            val hasRealProvider = filtered.any {
+                !it.providerId.equals("cinemeta", ignoreCase = true) &&
+                    !it.source.equals("Cinemeta", ignoreCase = true)
+            }
+            val visible = if (hasRealProvider) {
+                filtered.filterNot {
+                    it.providerId.equals("cinemeta", ignoreCase = true) ||
+                        it.source.equals("Cinemeta", ignoreCase = true)
+                }
+            } else {
+                filtered
+            }
+            visible.sortedByDescending {
+                CatalogRepository.relevanceScore(it.title, trimmed, it.year, it.rating)
+            }
+        }
     }
 
     // Persistent search scope that survives recomposition
     val searchScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO) }
     var currentSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-LaunchedEffect(query) {
+    LaunchedEffect(query) {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
             remoteResults = emptyList()
             remoteLoading = false
-            remoteError = null
             return@LaunchedEffect
         }
         delay(350)
@@ -466,12 +482,10 @@ LaunchedEffect(query) {
         if (cached != null && cached.isNotEmpty()) {
             remoteResults = cached
             remoteLoading = false
-            remoteError = null
             streamComplete = true
         } else {
             remoteResults = emptyList()
             remoteLoading = true
-            remoteError = null
             streamComplete = false
         }
 
@@ -481,30 +495,27 @@ LaunchedEffect(query) {
         currentSearchJob = searchScope.launch {
             try {
                 val flow = catalog.searchStream(trimmed)
-                var collected = mutableListOf<Media>()
+                val collected = mutableListOf<Media>()
                 flow.collect { media ->
                     if (!media.posterUrl.contains("picsum.photos")) {
                         collected.add(media)
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                             remoteResults = collected.toList()
                             remoteLoading = false
-                            remoteError = null
                             SearchCache.set(trimmed, collected.toList())
-                            sourceStatus = null
                         }
                     }
                 }
+                android.util.Log.d("LEOVONIX_Search", catalog.lastDiagnosticSummary())
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     streamComplete = true
                     remoteLoading = false
-                    sourceStatus = catalog.lastDiagnosticSummary()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.e("LEOVONIX_Search", "Search failed: ${e.message}\n${catalog.lastDiagnosticSummary()}", e)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    remoteError = "Search failed: ${e.message}"
-                    sourceStatus = catalog.lastDiagnosticSummary()
                     remoteLoading = false
                     streamComplete = true
                 }
@@ -521,7 +532,7 @@ LaunchedEffect(query) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AppPadding),
-                placeholder = { Text("Search movies, series, YouTube…", color = TextSecondary) },
+                placeholder = { Text("Search movies, series, anime…", color = TextSecondary) },
                 leadingIcon = {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan)
                 },
@@ -568,8 +579,6 @@ LaunchedEffect(query) {
                     color = NeonCyan,
                     trackColor = Color.White.copy(alpha = 0.12f)
                 )
-            }
-            if (remoteLoading) {
                 Row(
                     modifier = Modifier.padding(horizontal = AppPadding, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -581,25 +590,11 @@ LaunchedEffect(query) {
                         strokeWidth = 2.dp
                     )
                     Text(
-                        text = "Searching sources…",
+                        text = "Searching LEOVONIX sources…",
                         color = TextSecondary,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
-            } else if (remoteError != null && query.length >= 2) {
-                Text(
-                    text = remoteError!!,
-                    color = NeonMagenta,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 4.dp)
-                )
-            } else if (streamComplete && query.trim().length >= 2 && !sourceStatus.isNullOrBlank()) {
-                Text(
-                    text = sourceStatus!!,
-                    color = if (sourceStatus!!.contains("Errors:")) NeonMagenta.copy(alpha = 0.85f) else TextSecondary.copy(alpha = 0.75f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = AppPadding, vertical = 2.dp)
-                )
             }
 
             if (query.trim().length < 2) {
@@ -640,53 +635,63 @@ LaunchedEffect(query) {
                         title = "No results found",
                         message = "Try a different spelling or shorter query (e.g., \"GoT\" for Game of Thrones)."
                     )
-                    sourceStatus?.let { status ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = status,
-                            color = TextSecondary.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.labelSmall,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = AppPadding)
-                        )
-                    }
                 }
             } else {
-                // Group results by source with headers
-                val groupedResults = results.groupBy { it.source }
-                    .toList()
-                    .sortedBy { it.first }
+                // Group results by provider name; rank providers & cards by fuzzy relevance
+                val trimmedQuery = query.trim()
+                val groupedResults = remember(results, trimmedQuery) {
+                    results.groupBy { it.source.ifBlank { "LEOVONIX" } }
+                        .map { (source, items) ->
+                            val ranked = items.sortedByDescending {
+                                CatalogRepository.relevanceScore(it.title, trimmedQuery, it.year, it.rating)
+                            }
+                            source to ranked.take(6)
+                        }
+                        .sortedByDescending { (_, items) ->
+                            items.firstOrNull()?.let {
+                                CatalogRepository.relevanceScore(it.title, trimmedQuery, it.year, it.rating)
+                            } ?: 0
+                        }
+                }
 
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(start = AppPadding, end = AppPadding, top = 12.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(groupedResults, key = { it.first }) { (source, items) ->
-                        Text(
-                            text = source,
-                            color = NeonCyan,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                        // Non-lazy grid to avoid nested-lazy crash
-                        items.chunked(3).forEach { rowItems ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AppPadding, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = source,
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${items.size} ${if (items.size == 1) "match" else "matches"}",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = AppPadding),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                rowItems.forEach { media ->
+                                items(items, key = { it.id }) { media ->
                                     PosterCard(
                                         media = media,
                                         onClick = { onOpenMedia(media) },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.width(132.dp)
                                     )
-                                }
-                                repeat(3 - rowItems.size) {
-                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }

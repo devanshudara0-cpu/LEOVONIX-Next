@@ -326,18 +326,16 @@ class CatalogRepository(
         val enabledCs3 = enabledExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 }
         val otherExtensions = enabledExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
 
-        // 1. Query all enabled CloudStream .cs3 plugins in parallel first
+        // 1. Query all enabled .cs3 MainAPI providers (and non-CS3 custom extensions) in parallel first
         val cs3Deferred = enabledCs3
             .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
             .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
-
         val otherDeferred = otherExtensions.map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
-        val cinemetaDeferred = queries.map { q -> async { searchCinemetaSafe(q) } }
 
         val cs3Results = cs3Deferred.awaitAll().flatten()
         val otherResults = otherDeferred.awaitAll().flatten()
 
-        // 2. Only fall back to the legacy built-in scrapers if 0 .cs3 plugins are installed/loaded
+        // 2. Only fall back to legacy scrapers if 0 .cs3 plugins are installed/loaded
         val loadedCs3Count = store.pluginLoader.loadedPluginCount()
         val legacyFallbackResults = if (loadedCs3Count == 0) {
             Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
@@ -349,13 +347,20 @@ class CatalogRepository(
             emptyList()
         }
 
-        val cinemetaResults = cinemetaDeferred.awaitAll().flatten()
+        // 3. Emergency Cinemeta fallback ONLY when providers return 0 results
+        val providerResults = cs3Results + otherResults + legacyFallbackResults
+        val cinemetaResults = if (providerResults.isEmpty()) {
+            Log.i(SEARCH_TAG, "Providers returned 0 results for '$trimmed' — using emergency Cinemeta fallback")
+            queries.map { q -> async { searchCinemetaSafe(q) } }.awaitAll().flatten()
+        } else {
+            emptyList()
+        }
 
-        val workingSet = (local + cs3Results + otherResults + legacyFallbackResults + cinemetaResults)
+        val workingSet = (local + providerResults + cinemetaResults)
             .filter { !it.posterUrl.contains("picsum.photos") }
 
         val deduplicated = workingSet
-            .groupBy { titleKey(cleanSearchTitle(it.title)).ifEmpty { it.id } }
+            .groupBy { "${it.source.lowercase()}|${titleKey(cleanSearchTitle(it.title)).ifEmpty { it.id }}" }
             .mapValues { (_, group) ->
                 group.maxByOrNull {
                     (if (it.videoUrl.isNotBlank()) 30 else 0) +
@@ -367,27 +372,7 @@ class CatalogRepository(
             .toList()
 
         val sorted = deduplicated.sortedByDescending { media ->
-            var score = 0
-            val lowerTitle = media.title.lowercase()
-            val lowerQ = trimmed.lowercase()
-
-            if (lowerTitle == lowerQ) score += 1000
-            else if (lowerTitle.startsWith(lowerQ)) score += 500
-            else if (lowerTitle.contains(lowerQ)) score += 300
-
-            val fuzzy = fuzzyScore(lowerTitle, lowerQ)
-            if (fuzzy >= 95) score += 200
-            else if (fuzzy >= 85) score += 150
-            else if (fuzzy >= 75) score += 100
-            else if (fuzzy >= 65) score += 50
-
-            queries.forEach { q ->
-                if (lowerTitle.contains(q.lowercase())) score += 50
-            }
-
-            score += (media.rating * 10).toInt()
-            score += media.year
-            score
+            relevanceScore(media.title, trimmed, media.year, media.rating)
         }
 
         Log.i(
@@ -399,8 +384,9 @@ class CatalogRepository(
     }
 
     /**
-     * Streams results progressively: enabled CloudStream .cs3 plugins run in parallel first,
-     * and legacy scrapers only run if 0 .cs3 plugins are installed/loaded.
+     * Streams results progressively: enabled .cs3 MainAPI providers run in parallel first,
+     * legacy scrapers only run if 0 .cs3 plugins are loaded, and Cinemeta only runs as an
+     * emergency fallback when all providers return 0 results.
      */
     fun searchStream(query: String): Flow<Media> = channelFlow {
         val trimmed = query.trim()
@@ -415,10 +401,12 @@ class CatalogRepository(
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(normalizedQuery)
         val seenIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val providerHitCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-        suspend fun emitFresh(results: List<Media>) {
+        suspend fun emitFresh(results: List<Media>, fromProvider: Boolean = true) {
             val fresh = results.filter { seenIds.add(it.id) }
             if (fresh.isEmpty()) return
+            if (fromProvider) providerHitCount.addAndGet(fresh.size)
             MediaRegistry.register(fresh)
             fresh.forEach { send(it) }
         }
@@ -430,24 +418,32 @@ class CatalogRepository(
         val otherExtensions = enabledExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
 
         val cs3Jobs = enabledCs3.map { ext ->
-            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) }
+            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery), fromProvider = true) }
         }
-        otherExtensions.forEach { ext ->
-            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery)) }
-        }
-        queries.forEach { q ->
-            launch { emitFresh(searchCinemetaSafe(q)) }
+        val otherJobs = otherExtensions.map { ext ->
+            launch { emitFresh(searchExtensionSafe(ext, normalizedQuery), fromProvider = true) }
         }
 
         launch {
             cs3Jobs.forEach { it.join() }
+            otherJobs.forEach { it.join() }
+
             if (store.pluginLoader.loadedPluginCount() == 0) {
                 Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
                 val enabledIds = enabledExtensions.map { normalizedId(it.id) }.toSet()
                 val fallback = withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) {
                     runBuiltInScrapers(normalizedQuery, enabledIds)
                 }.orEmpty()
-                emitFresh(fallback)
+                emitFresh(fallback, fromProvider = true)
+            }
+
+            if (providerHitCount.get() == 0) {
+                Log.i(SEARCH_TAG, "All active providers returned 0 results for '$trimmed' — running emergency Cinemeta fallback")
+                supervisorScope {
+                    queries.forEach { q ->
+                        launch { emitFresh(searchCinemetaSafe(q), fromProvider = false) }
+                    }
+                }
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -1015,35 +1011,6 @@ class CatalogRepository(
             .trim()
     }
 
-    // Levenshtein distance with fuzzy scoring
-    private fun fuzzyScore(a: String, b: String): Int {
-        if (a == b) return 100
-        if (a.isEmpty() || b.isEmpty()) return 0
-
-        val lenA = a.length
-        val lenB = b.length
-        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
-
-        for (i in 0..lenA) dp[i][0] = i
-        for (j in 0..lenB) dp[0][j] = j
-
-        for (i in 1..lenA) {
-            for (j in 1..lenB) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[i][j] = minOf(
-                    dp[i - 1][j] + 1,      // deletion
-                    dp[i][j - 1] + 1,      // insertion
-                    dp[i - 1][j - 1] + cost // substitution
-                )
-            }
-        }
-
-        val distance = dp[lenA][lenB]
-        val maxLen = maxOf(lenA, lenB)
-        val similarity = (1 - distance.toDouble() / maxLen) * 100
-        return similarity.toInt()
-    }
-
     private fun Media.matches(query: String): Boolean =
         title.contains(query, ignoreCase = true) ||
             genres.any { it.contains(query, ignoreCase = true) } ||
@@ -1057,6 +1024,105 @@ class CatalogRepository(
         private const val CINEMETA_TIMEOUT_MS = 8_000L
         private const val PROVIDER_SEARCH_TIMEOUT_MS = 20_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
+
+        /** Levenshtein similarity score in 0..100 */
+        fun fuzzyScore(a: String, b: String): Int {
+            if (a == b) return 100
+            if (a.isEmpty() || b.isEmpty()) return 0
+
+            val lenA = a.length
+            val lenB = b.length
+            val dp = Array(lenA + 1) { IntArray(lenB + 1) }
+
+            for (i in 0..lenA) dp[i][0] = i
+            for (j in 0..lenB) dp[0][j] = j
+
+            for (i in 1..lenA) {
+                for (j in 1..lenB) {
+                    val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                    dp[i][j] = minOf(
+                        dp[i - 1][j] + 1,
+                        dp[i][j - 1] + 1,
+                        dp[i - 1][j - 1] + cost
+                    )
+                }
+            }
+
+            val distance = dp[lenA][lenB]
+            val maxLen = maxOf(lenA, lenB)
+            return ((1.0 - distance.toDouble() / maxLen) * 100.0).toInt()
+        }
+
+        private fun isOrderedSubsequence(needle: String, haystack: String): Boolean {
+            if (needle.isEmpty()) return false
+            var ni = 0
+            for (ch in haystack) {
+                if (ch == needle[ni]) {
+                    ni++
+                    if (ni == needle.length) return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Typo-tolerant title relevance score so minor spelling mistakes still surface
+         * the closest matching titles at the top.
+         */
+        fun relevanceScore(title: String, query: String, year: Int = 0, rating: Double = 0.0): Int {
+            val cleanTitle = cleanSearchTitle(title).lowercase()
+            val rawLower = title.trim().lowercase()
+            val cleanQuery = query.trim().lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+            if (cleanQuery.isEmpty()) return year
+
+            var score = 0
+            when {
+                cleanTitle == cleanQuery || rawLower == cleanQuery -> score += 10_000
+                cleanTitle.startsWith(cleanQuery) || rawLower.startsWith(cleanQuery) -> score += 6_000
+                cleanTitle.contains(cleanQuery) || rawLower.contains(cleanQuery) -> score += 3_500
+            }
+
+            val qTokens = cleanQuery.split(' ').filter { it.length >= 2 }
+            val tTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }
+            if (qTokens.isNotEmpty() && tTokens.isNotEmpty()) {
+                var tokenMatches = 0
+                var bestTokenSim = 0
+                for (qt in qTokens) {
+                    val best = tTokens.maxOf { tt ->
+                        when {
+                            tt == qt -> 100
+                            tt.startsWith(qt) -> 92
+                            else -> fuzzyScore(tt, qt)
+                        }
+                    }
+                    if (best >= 68) tokenMatches++
+                    bestTokenSim += best
+                }
+                score += tokenMatches * 600 + (bestTokenSim / qTokens.size) * 12
+            }
+
+            val titleCompact = cleanTitle.replace(" ", "")
+            val queryCompact = cleanQuery.replace(" ", "")
+            val overallFuzzy = maxOf(
+                fuzzyScore(cleanTitle, cleanQuery),
+                fuzzyScore(titleCompact, queryCompact)
+            )
+            score += when {
+                overallFuzzy >= 90 -> 2_000
+                overallFuzzy >= 78 -> 1_400
+                overallFuzzy >= 65 -> 900
+                overallFuzzy >= 52 -> 450
+                else -> overallFuzzy * 4
+            }
+
+            if (queryCompact.length >= 3 && isOrderedSubsequence(queryCompact, titleCompact)) {
+                score += 350
+            }
+
+            score += (rating * 10).toInt().coerceIn(0, 100)
+            score += year.coerceIn(0, 2100) / 10
+            return score
+        }
 
         private val LEADING_NOISE_REGEX = Regex("""^\s*(?i:(?:free\s+)?download|watch(?:\s+online)?)\s+(?i:now\s+)?""")
         private val BRACKETED_REGEX = Regex("""\([^)]*\)|\[[^\]]*]|\{[^}]*\}""")

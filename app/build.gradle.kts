@@ -117,6 +117,12 @@ dependencies {
     implementation("dev.whyoleg.cryptography:cryptography-provider-optimal:0.6.0")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.3")
 
+    // Compatibility UI/JSON runtime libraries referenced by external .cs3 plugin DEX classes
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.6")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
+
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.4.0")
 

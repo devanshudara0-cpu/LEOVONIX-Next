@@ -166,18 +166,25 @@ class ExtensionStore(private val context: Context) {
         if (enabledCs3.isEmpty()) return@supervisorScope 0 to 0
 
         val results = enabledCs3.map { ext ->
-            async { ext.id to (pluginLoader.loadPlugin(ext) != null) }
+            async {
+                val loaded = runCatching { pluginLoader.loadPlugin(ext) != null }.getOrDefault(false)
+                ext.id to loaded
+            }
         }.awaitAll()
 
         val loadedCount = results.count { it.second }
-        val failed = results.filterNot { it.second }.map { (id, _) ->
-            "$id (${pluginLoader.lastError(id) ?: "unknown error"})"
-        }
-        Log.i("LEOVONIX_ExtStore", "Enabled .cs3 plugins ready: $loadedCount/${enabledCs3.size}")
+        val skippedUnavailable = results.count { !it.second && pluginLoader.isUnavailable(it.first) }
+        val failed = results
+            .filter { !it.second && !pluginLoader.isUnavailable(it.first) }
+            .map { (id, _) -> "$id (${pluginLoader.lastError(id) ?: "unknown error"})" }
+        Log.i(
+            "LEOVONIX_ExtStore",
+            "Enabled .cs3 plugins ready: $loadedCount/${enabledCs3.size} (skipped 404/unpublished=$skippedUnavailable)"
+        )
         if (failed.isNotEmpty()) {
             Log.w("LEOVONIX_ExtStore", "Failed .cs3 plugins: ${failed.joinToString("; ")}")
         }
-        loadedCount to enabledCs3.size
+        loadedCount to (enabledCs3.size - skippedUnavailable)
     }
 
     /** Fetch and sync remote plugins from GitHub plugins.json with cache-busting. */

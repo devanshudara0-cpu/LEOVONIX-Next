@@ -937,31 +937,6 @@ class CatalogRepository(
         .replace(YEAR_REGEX, "")
         .replace(Regex("[^a-z0-9]"), "")
 
-    /**
-     * Turns a scraped release title into a clean search query, e.g.
-     * "Download Loki (Season 1 - 2) Dual Audio {Hindi-English} Disney+ WEB-DL 480p 720p 1080p" -> "Loki".
-     * Strips a leading "Download/Watch", every (…)/[…]/{…} group, and cuts at the first
-     * season/quality/audio/source/year token after the first word.
-     */
-    private fun cleanSearchTitle(raw: String): String {
-        var s = raw
-            .replace("&amp;", "&").replace("&#8211;", "-").replace("&#8217;", "'")
-            .replace(LEADING_NOISE_REGEX, "")
-            .replace(BRACKETED_REGEX, " ")
-        // Scene-style names with no spaces: "Loki.S01.1080p.WEB-DL" -> "Loki S01 1080p WEB-DL"
-        if (!s.trim().contains(' ')) s = s.replace(Regex("[._]+"), " ")
-        s = s.substringBefore(":").substringBefore(" | ").substringBefore("|").substringBefore(" – ").substringBefore(" - ")
-
-        val tokens = s.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val kept = mutableListOf<String>()
-        for ((index, token) in tokens.withIndex()) {
-            val bare = token.trim(',', ';', '.', '!', '-', '–')
-            if (index > 0 && (STOP_TOKEN_REGEX.matches(bare) || YEAR_REGEX.matches(bare))) break
-            kept += token
-        }
-        return kept.joinToString(" ").trim(' ', '-', '–', ',', '.').ifBlank { tokens.firstOrNull().orEmpty() }
-    }
-
     private suspend fun cinemetaStream(imdbId: String?): String? {
         if (imdbId.isNullOrBlank()) return null
         return try {
@@ -1024,6 +999,31 @@ class CatalogRepository(
         private const val CINEMETA_TIMEOUT_MS = 8_000L
         private const val PROVIDER_SEARCH_TIMEOUT_MS = 20_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
+
+        /**
+         * Turns a scraped release title into a clean search query, e.g.
+         * "Download Loki (Season 1 - 2) Dual Audio {Hindi-English} Disney+ WEB-DL 480p 720p 1080p" -> "Loki".
+         * Strips a leading "Download/Watch", every (…)/[…]/{…} group, and cuts at the first
+         * season/quality/audio/source/year token after the first word.
+         */
+        fun cleanSearchTitle(raw: String): String {
+            var s = raw
+                .replace("&amp;", "&").replace("&#8211;", "-").replace("&#8217;", "'")
+                .replace(LEADING_NOISE_REGEX, "")
+                .replace(BRACKETED_REGEX, " ")
+            // Scene-style names with no spaces: "Loki.S01.1080p.WEB-DL" -> "Loki S01 1080p WEB-DL"
+            if (!s.trim().contains(' ')) s = s.replace(Regex("[._]+"), " ")
+            s = s.substringBefore(":").substringBefore(" | ").substringBefore("|").substringBefore(" – ").substringBefore(" - ")
+
+            val tokens = s.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val kept = mutableListOf<String>()
+            for ((index, token) in tokens.withIndex()) {
+                val bare = token.trim(',', ';', '.', '!', '-', '–')
+                if (index > 0 && (STOP_TOKEN_REGEX.matches(bare) || YEAR_REGEX.matches(bare))) break
+                kept += token
+            }
+            return kept.joinToString(" ").trim(' ', '-', '–', ',', '.').ifBlank { tokens.firstOrNull().orEmpty() }
+        }
 
         /** Levenshtein similarity score in 0..100 */
         fun fuzzyScore(a: String, b: String): Int {

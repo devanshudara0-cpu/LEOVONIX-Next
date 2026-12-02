@@ -243,8 +243,11 @@ class PluginLoader(
             val computedHash = runCatching { PluginManager.sha256Hex(targetFile) }.getOrNull()
             if (expectedHash == null) {
                 Log.i(TAG, "Installed ${targetFile.name} (Phase 1 trust, sha256=${computedHash?.take(12)}...)")
-            } else if (computedHash != null && !computedHash.equals(expectedHash, ignoreCase = true)) {
-                Log.w(TAG, "Hash mismatch after downloading ${targetFile.name}: expected $expectedHash, got $computedHash")
+            } else if (computedHash == null || !computedHash.equals(expectedHash, ignoreCase = true)) {
+                // Never keep a download that fails its plugins.json SHA-256 — delete it so the next attempt re-downloads.
+                runCatching { targetFile.setWritable(true, false) }
+                targetFile.delete()
+                throw IllegalStateException("SHA-256 mismatch for ${targetFile.name}: expected $expectedHash, got $computedHash")
             }
             // Android 14/15/16+ requires dynamically loaded DEX/CS3 files to be read-only inside filesDir/plugins/
             runCatching { targetFile.setWritable(false, false) }

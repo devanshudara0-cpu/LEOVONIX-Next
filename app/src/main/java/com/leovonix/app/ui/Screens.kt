@@ -661,7 +661,7 @@ private fun SearchScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    items(groupedResults, key = { it.first }) { (source, items) ->
+                    items(groupedResults, key = { it.first }) { (source, providerItems) ->
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -677,7 +677,7 @@ private fun SearchScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${items.size} ${if (items.size == 1) "match" else "matches"}",
+                                    text = "${providerItems.size} ${if (providerItems.size == 1) "match" else "matches"}",
                                     color = TextSecondary,
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -686,7 +686,7 @@ private fun SearchScreen(
                                 contentPadding = PaddingValues(horizontal = AppPadding),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(items, key = { it.id }) { media ->
+                                items(providerItems, key = { it.id }) { media ->
                                     PosterCard(
                                         media = media,
                                         onClick = { onOpenMedia(media) },

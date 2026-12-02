@@ -202,6 +202,7 @@ object PluginManager {
             var loadedPlugin: BasePlugin? = null
             var resolvedClassName: String? = null
             var firstFailure: Throwable? = null
+            val failureNotes = mutableListOf<String>()
 
             for (className in candidateClasses) {
                 try {
@@ -214,7 +215,8 @@ object PluginManager {
                     }
                 } catch (t: Throwable) {
                     if (firstFailure == null) firstFailure = t
-                    Log.w(TAG, "Entry class '$className' failed in ${safeFile.name}: ${t.javaClass.simpleName}: ${t.message}")
+                    failureNotes += describeLoadFailure(className, t)
+                    Log.w(TAG, "Entry class '$className' failed in ${safeFile.name}: ${describeLoadFailure(className, t)}", t)
                 }
             }
 
@@ -225,6 +227,7 @@ object PluginManager {
                 } else {
                     ZipFile(safeFile).use { zip -> findPluginClassesInDex(zip) }
                 }
+                Log.i(TAG, "DEX scan for ${safeFile.name}: manifest class='${manifest.pluginClassName}', candidates=$discovered")
                 for (className in discovered) {
                     if (className in candidateClasses) continue
                     try {
@@ -238,13 +241,23 @@ object PluginManager {
                         }
                     } catch (t: Throwable) {
                         if (firstFailure == null) firstFailure = t
-                        Log.w(TAG, "DEX-scanned class '$className' failed in ${safeFile.name}: ${t.javaClass.simpleName}: ${t.message}")
+                        failureNotes += describeLoadFailure(className, t)
+                        Log.w(TAG, "DEX-scanned class '$className' failed in ${safeFile.name}: ${describeLoadFailure(className, t)}", t)
                     }
                 }
             }
 
             val pluginInstance = loadedPlugin ?: throw (
-                firstFailure ?: ClassNotFoundException("No Plugin/BasePlugin entry class found in ${safeFile.name}")
+                if (failureNotes.isEmpty()) {
+                    ClassNotFoundException(
+                        "No Plugin/BasePlugin entry class found in ${safeFile.name} (manifest class='${manifest.pluginClassName}')"
+                    )
+                } else {
+                    ClassNotFoundException(
+                        "No loadable entry class in ${safeFile.name}: ${failureNotes.joinToString(" | ")}",
+                        firstFailure
+                    )
+                }
             )
             if (manifest.pluginClassName.isNullOrBlank() && !resolvedClassName.isNullOrBlank()) {
                 manifest.pluginClassName = resolvedClassName
@@ -322,6 +335,25 @@ object PluginManager {
         } finally {
             currentlyLoading = null
         }
+    }
+
+    /**
+     * ART reports a missing/unresolvable class as a bare "Didn't find class ..." ClassNotFoundException and
+     * hides the real reason (e.g. NoClassDefFoundError for a class R8 stripped from the host) in its
+     * suppressed exceptions, so include suppressed exceptions and the cause chain in the message.
+     */
+    private fun describeLoadFailure(className: String, t: Throwable): String {
+        fun one(x: Throwable) = "${x.javaClass.simpleName}: ${x.message?.take(200) ?: "no message"}"
+        val parts = mutableListOf(one(t))
+        t.suppressedExceptions.take(4).forEach { parts += "suppressed ${one(it)}" }
+        var cause = t.cause
+        var depth = 0
+        while (cause != null && depth < 3) {
+            parts += "cause ${one(cause)}"
+            cause = cause.cause
+            depth++
+        }
+        return "$className -> ${parts.joinToString("; ")}"
     }
 
     private fun parseManifestSafe(raw: String): BasePlugin.Manifest? {

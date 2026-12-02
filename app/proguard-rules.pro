@@ -174,3 +174,10 @@
 -dontwarn com.google.android.material.**
 -keep class androidx.core.view.** { *; }
 -keep class androidx.core.graphics.** { *; }
+# Kotlin stdlib ABI for dynamically loaded .cs3 plugins.
+# Without these, R8 strips Intrinsics.checkNotNullParameter() & co. because the host never calls them.
+-keep class kotlin.jvm.internal.** { *; }
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.coroutines.** { *; }
+-keep class kotlin.** { *; }
+-dontwarn kotlin.**

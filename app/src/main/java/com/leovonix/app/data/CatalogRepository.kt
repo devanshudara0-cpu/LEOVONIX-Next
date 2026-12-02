@@ -304,10 +304,12 @@ class CatalogRepository(
     suspend fun search(query: String): List<Media> = withContext(Dispatchers.IO) {
         lastSearchDiagnostics.clear()
         val results = runCatching {
-            doSearch(query)
+            withTimeoutOrNull(SEARCH_OVERALL_TIMEOUT_MS) { doSearch(query) }
         }.onFailure { err ->
             Log.e(SEARCH_TAG, "search('$query') failed: ${err.message}", err)
-        }.getOrDefault(demoCatalog)
+        }.getOrNull() ?: demoCatalog.also {
+            Log.w(SEARCH_TAG, "search('$query') exceeded ${SEARCH_OVERALL_TIMEOUT_MS}ms — falling back to demo catalog")
+        }
 
         MediaRegistry.register(results)
         results
@@ -502,9 +504,14 @@ class CatalogRepository(
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
                 val details = withContext(Dispatchers.IO) {
-                    runCatching { plugin.loadDetails(media.providerItemId) }
-                        .onFailure { err -> Log.w("LEOVONIX_Detail", "loadDetails failed on ${extension.id}: ${err.message}") }
-                        .getOrNull()
+                    withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+                        runCatching { plugin.loadDetails(media.providerItemId) }
+                            .onFailure { err -> Log.w("LEOVONIX_Detail", "loadDetails failed on ${extension.id}: ${err.message}") }
+                            .getOrNull()
+                    } ?: run {
+                        Log.w("LEOVONIX_Detail", "loadDetails timed out after ${DETAILS_TIMEOUT_MS}ms on ${extension.id}")
+                        null
+                    }
                 }
                 if (details != null && details.seasons.isNotEmpty()) {
                     MediaRegistry.updateSeasons(media.id, details.seasons)
@@ -531,7 +538,9 @@ class CatalogRepository(
         val rawUrl = media.providerItemId ?: return null
         val plugin = store.pluginLoader.loadPlugin(extension) ?: return null
         return withContext(Dispatchers.IO) {
-            runCatching { plugin.loadDetails(rawUrl) }.getOrNull()
+            withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+                runCatching { plugin.loadDetails(rawUrl) }.getOrNull()
+            }
         }
     }
 
@@ -573,7 +582,12 @@ class CatalogRepository(
      * Multi-candidate resolver returning ranked StreamCandidates + SubtitleCandidates + provider diagnostics.
      */
     suspend fun resolveStreams(media: Media, preferredQuality: String = "Auto"): ResolvedStreams {
-        val raw = resolveStreamsUnsorted(media, preferredQuality)
+        val raw = withTimeoutOrNull(RESOLVE_OVERALL_TIMEOUT_MS) {
+            resolveStreamsUnsorted(media, preferredQuality)
+        } ?: run {
+            Log.w("LEOVONIX_Resolve", "resolveStreams('${media.title}') exceeded ${RESOLVE_OVERALL_TIMEOUT_MS}ms")
+            return ResolvedStreams(candidates = emptyList(), errors = listOf("Timed out after ${RESOLVE_OVERALL_TIMEOUT_MS}ms"))
+        }
         if (raw.candidates.isEmpty()) return raw
         return ResolvedStreams(
             candidates = organizeCandidates(raw.candidates, preferredQuality),
@@ -644,13 +658,19 @@ class CatalogRepository(
             val plugin = store.pluginLoader.loadPlugin(extension)
             if (plugin != null) {
                 val resolved = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val target = media.providerItemId?.takeIf { it.isNotBlank() } ?: media.videoUrl
-                        plugin.loadStreams(target, preferredQuality)
-                    }.onFailure { err ->
-                        errors += "${extension.name} (.cs3): ${err.message}"
-                        Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams error: ${err.message}")
-                    }.getOrNull()
+                    withTimeoutOrNull(PRIMARY_RESOLVE_TIMEOUT_MS) {
+                        runCatching {
+                            val target = media.providerItemId?.takeIf { it.isNotBlank() } ?: media.videoUrl
+                            plugin.loadStreams(target, preferredQuality)
+                        }.onFailure { err ->
+                            errors += "${extension.name} (.cs3): ${err.message}"
+                            Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams error: ${err.message}")
+                        }.getOrNull()
+                    } ?: run {
+                        errors += "${extension.name} (.cs3): timed out after ${PRIMARY_RESOLVE_TIMEOUT_MS}ms"
+                        Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams timed out after ${PRIMARY_RESOLVE_TIMEOUT_MS}ms")
+                        null
+                    }
                 }
                 if (resolved != null && resolved.candidates.isNotEmpty()) {
                     return cacheResolvedStreams(media, qualityKey, resolved)
@@ -726,6 +746,12 @@ class CatalogRepository(
             ?: media.videoUrl.takeIf { it.isNotBlank() }
         val effectiveQuality = if (qualityKey == "Auto") "1080p" else qualityKey
 
+        // Every resolver below that turns up a candidate gets kept — one resolver succeeding, failing,
+        // or throwing never stops the rest from being tried, so the Sources menu lists every link that
+        // is actually up instead of whichever resolver happened to answer first.
+        val aggregated = mutableListOf<StreamCandidate>()
+        val providersUsed = linkedSetOf<String>()
+
         // Step 1: own fallback scraper
         val primaryUrl: String? = when {
             providerId == "cinemeta" -> cinemetaStream(media.providerItemId)
@@ -733,15 +759,8 @@ class CatalogRepository(
             else -> null
         }
         if (!primaryUrl.isNullOrBlank()) {
-            return cacheResolvedStreams(
-                media,
-                qualityKey,
-                ResolvedStreams(
-                    candidates = listOf(StreamCandidate(url = primaryUrl, name = media.source, source = media.source, kind = inferKind(primaryUrl))),
-                    providerUsed = "${media.source} (fallback)",
-                    errors = priorErrors
-                )
-            )
+            aggregated += StreamCandidate(url = primaryUrl, name = media.source, source = media.source, kind = inferKind(primaryUrl))
+            providersUsed += "${media.source} (fallback)"
         }
 
         // Step 2: cross-source fallback across enabled extensions (.cs3 plugins first, then direct scrapers)
@@ -784,11 +803,17 @@ class CatalogRepository(
                     }
                 }
                 val resolved = withTimeoutOrNull(18_000L) {
-                    runCatching { plugin.loadStreams(epTarget, qualityKey) }.getOrNull()
+                    runCatching { plugin.loadStreams(epTarget, qualityKey) }
+                        .onFailure { err -> priorErrors += "${ext.name} (.cs3 cross-source): ${err.message}" }
+                        .getOrNull()
+                } ?: run {
+                    priorErrors += "${ext.name} (.cs3 cross-source): timed out after 18000ms"
+                    null
                 }
                 if (resolved != null && resolved.candidates.isNotEmpty()) {
                     Log.i("LEOVONIX_Resolve", "Cross-source .cs3 fallback: '${media.title}' resolved via ${ext.name}")
-                    return cacheResolvedStreams(media, qualityKey, resolved)
+                    aggregated += resolved.candidates
+                    providersUsed += ext.source
                 }
             }
 
@@ -821,15 +846,8 @@ class CatalogRepository(
                 val url = withTimeoutOrNull(18_000) { resolveVia(pid, epDataLink ?: link, effectiveQuality) }
                 if (!url.isNullOrBlank()) {
                     Log.i("LEOVONIX_Resolve", "Cross-source scraper fallback: '${media.title}' (${media.year}) resolved via $pid")
-                    return cacheResolvedStreams(
-                        media,
-                        qualityKey,
-                        ResolvedStreams(
-                            candidates = listOf(StreamCandidate(url = url, name = pid, source = pid, kind = inferKind(url))),
-                            providerUsed = "$pid (fallback)",
-                            errors = priorErrors
-                        )
-                    )
+                    aggregated += StreamCandidate(url = url, name = pid, source = pid, kind = inferKind(url))
+                    providersUsed += "$pid (fallback)"
                 }
             }
         }
@@ -838,20 +856,25 @@ class CatalogRepository(
         if (providerId != "cinemeta") {
             val imdbId = media.providerItemId?.let { IMDB_ID_REGEX.find(it)?.value }
             cinemetaStream(imdbId)?.let { url ->
-                return cacheResolvedStreams(
-                    media,
-                    qualityKey,
-                    ResolvedStreams(
-                        candidates = listOf(StreamCandidate(url = url, name = "Cinemeta", source = "Cinemeta", kind = inferKind(url))),
-                        providerUsed = "Cinemeta",
-                        errors = priorErrors
-                    )
-                )
+                aggregated += StreamCandidate(url = url, name = "Cinemeta", source = "Cinemeta", kind = inferKind(url))
+                providersUsed += "Cinemeta"
             }
         }
 
-        Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
-        return ResolvedStreams(candidates = emptyList(), errors = priorErrors)
+        if (aggregated.isEmpty()) {
+            Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
+            return ResolvedStreams(candidates = emptyList(), errors = priorErrors)
+        }
+
+        return cacheResolvedStreams(
+            media,
+            qualityKey,
+            ResolvedStreams(
+                candidates = aggregated.distinctBy { it.url },
+                providerUsed = providersUsed.joinToString(" + "),
+                errors = priorErrors
+            )
+        )
     }
 
     private fun inferKind(url: String): StreamKind = when {
@@ -860,24 +883,23 @@ class CatalogRepository(
         else -> StreamKind.VIDEO
     }
 
-    private fun cacheResolvedStreams(media: Media, qualityKey: String, resolved: ResolvedStreams): ResolvedStreams {
+    private suspend fun cacheResolvedStreams(media: Media, qualityKey: String, resolved: ResolvedStreams): ResolvedStreams {
+        val primary = resolved.candidates.firstOrNull()?.takeIf { it.url.isNotBlank() }
+        // Only the primary candidate gets the redirect probe — it's the one about to be requested;
+        // probing every aggregated candidate would multiply network calls and reintroduce the spinner.
+        val primaryFinalUrl = primary?.let { cand ->
+            runCatching { Network.resolveFinalLocation(cand.url, cand.headers) }.getOrDefault(cand.url)
+        }
         resolved.candidates.forEach { cand ->
             if (cand.url.isNotBlank()) {
-                val hdrs = mutableMapOf<String, String>()
-                if (cand.referer.isNotBlank()) {
-                    hdrs["Referer"] = cand.referer
-                    runCatching {
-                        val u = java.net.URI(cand.referer)
-                        hdrs["Origin"] = "${u.scheme}://${u.host}"
-                    }
-                }
-                cand.headers.forEach { (k, v) -> if (v.isNotBlank()) hdrs[k] = v }
-                if (hdrs.isNotEmpty()) {
-                    MediaRegistry.putStreamHeaders(cand.url, hdrs)
+                val hdrs = Network.finalStreamHeaders(cand.url, cand.referer.takeIf { it.isNotBlank() }, cand.headers)
+                MediaRegistry.putStreamHeaders(cand.url, hdrs)
+                if (cand === primary && primaryFinalUrl != null && primaryFinalUrl != cand.url) {
+                    MediaRegistry.putStreamHeaders(primaryFinalUrl, hdrs)
                 }
             }
         }
-        resolved.candidates.firstOrNull()?.url?.let { firstUrl ->
+        primary?.url?.let { firstUrl ->
             cacheResolved(media, qualityKey, firstUrl)
         }
         MediaRegistry.putResolvedStreams(media.id, qualityKey, resolved)
@@ -1088,6 +1110,13 @@ class CatalogRepository(
         private const val CINEMETA_TIMEOUT_MS = 8_000L
         private const val PROVIDER_SEARCH_TIMEOUT_MS = 20_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
+        private const val DETAILS_TIMEOUT_MS = 15_000L
+        private const val PRIMARY_RESOLVE_TIMEOUT_MS = 15_000L
+
+        // Outer safety nets: individual stages below this are already time-capped, but a hung
+        // plugin call that slips past one of those caps must still not spin the loader forever.
+        private const val SEARCH_OVERALL_TIMEOUT_MS = 45_000L
+        private const val RESOLVE_OVERALL_TIMEOUT_MS = 45_000L
 
         /**
          * Turns a scraped release title into a clean search query, e.g.

@@ -120,7 +120,7 @@ object Network {
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
@@ -168,6 +168,58 @@ object Network {
         val httpUrl = url.toHttpUrlOrNull() ?: return ""
         return sessionCookieJar.loadForRequest(httpUrl)
             .joinToString("; ") { "${it.name}=${it.value}" }
+    }
+
+    /**
+     * Follows redirects on a stream URL with a minimal probe (Range 0-0, short timeout) and returns
+     * the URL ExoPlayer will actually land on. Resolvers often hand back a redirector link; without
+     * this, Referer/Origin/Cookie end up pinned to the wrong host and the real CDN 403s the player.
+     * Falls back to the original URL on any failure so a flaky probe never blocks playback.
+     */
+    suspend fun resolveFinalLocation(url: String, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val httpUrl = url.toHttpUrlOrNull() ?: return@withContext url
+            val request = Request.Builder()
+                .url(httpUrl)
+                .header("Range", "bytes=0-0")
+                .apply {
+                    headers.forEach { (k, v) -> if (v.isNotBlank() && !k.equals("Range", ignoreCase = true)) header(k, v) }
+                }
+                .build()
+            val probe = client.newBuilder()
+                .callTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+            runCatching {
+                probe.newCall(request).execute().use { resp -> resp.request.url.toString() }
+            }.getOrDefault(url)
+        }
+
+    /**
+     * Builds the header set ExoPlayer needs for [finalUrl] without clobbering what the resolver
+     * already supplied: User-Agent always present, Referer + a same-origin Origin derived from it,
+     * and any session Cookie collected for that host — the combination that keeps CDNs from 403ing
+     * a stream link that was only ever tested with a fuller browser-style request.
+     */
+    fun finalStreamHeaders(finalUrl: String, referer: String?, extraHeaders: Map<String, String> = emptyMap()): Map<String, String> {
+        val merged = extraHeaders.filterValues { it.isNotBlank() }.toMutableMap()
+        if (merged.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            merged["User-Agent"] = USER_AGENT
+        }
+        if (!referer.isNullOrBlank() && merged.keys.none { it.equals("Referer", ignoreCase = true) }) {
+            merged["Referer"] = referer
+            if (merged.keys.none { it.equals("Origin", ignoreCase = true) }) {
+                runCatching {
+                    val u = java.net.URI(referer)
+                    merged["Origin"] = "${u.scheme}://${u.host}"
+                }
+            }
+        }
+        if (merged.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+            val cookie = cookiesForUrl(finalUrl)
+            if (cookie.isNotBlank()) merged["Cookie"] = cookie
+        }
+        return merged
     }
 
     private val streamKindCache = ConcurrentHashMap<String, StreamKind>()

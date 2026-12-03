@@ -27,6 +27,15 @@ class AppPreferences(context: Context) {
     var dataSaver by mutableStateOf(prefs.getBoolean(KEY_DATA_SAVER, false))
         private set
 
+    var bypassCloudflare by mutableStateOf(prefs.getBoolean(KEY_BYPASS_CF, false))
+        private set
+
+    var forceRefreshExtensions by mutableStateOf(prefs.getBoolean(KEY_FORCE_REFRESH, false))
+        private set
+
+    var hideDeadResults by mutableStateOf(prefs.getBoolean(KEY_HIDE_DEAD, false))
+        private set
+
     var watchlist by mutableStateOf(
         (prefs.getStringSet(KEY_WATCHLIST, emptySet()) ?: emptySet()).toSet()
     )
@@ -56,6 +65,21 @@ class AppPreferences(context: Context) {
     fun updateDataSaver(enabled: Boolean) {
         dataSaver = enabled
         prefs.edit().putBoolean(KEY_DATA_SAVER, enabled).apply()
+    }
+
+    fun updateBypassCloudflare(enabled: Boolean) {
+        bypassCloudflare = enabled
+        prefs.edit().putBoolean(KEY_BYPASS_CF, enabled).apply()
+    }
+
+    fun updateForceRefreshExtensions(enabled: Boolean) {
+        forceRefreshExtensions = enabled
+        prefs.edit().putBoolean(KEY_FORCE_REFRESH, enabled).apply()
+    }
+
+    fun updateHideDeadResults(enabled: Boolean) {
+        hideDeadResults = enabled
+        prefs.edit().putBoolean(KEY_HIDE_DEAD, enabled).apply()
     }
 
     fun toggleWatchlist(id: String) {
@@ -185,6 +209,9 @@ class AppPreferences(context: Context) {
         const val KEY_SUBTITLE = "subtitle_language"
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_DATA_SAVER = "data_saver"
+        const val KEY_BYPASS_CF = "bypass_cloudflare"
+        const val KEY_FORCE_REFRESH = "force_refresh_extensions"
+        const val KEY_HIDE_DEAD = "hide_dead_results"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
         const val KEY_WATCH_HISTORY = "watch_history"

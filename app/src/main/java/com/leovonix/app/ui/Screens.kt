@@ -59,6 +59,9 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1032,6 +1035,37 @@ private fun SettingsScreen(
                     subtitle = "Prefer lower bitrate streams on mobile data",
                     checked = prefs.dataSaver,
                     onCheckedChange = prefs::updateDataSaver
+                )
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("Extensions")
+            }
+            item {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Cloud,
+                    title = "Bypass Cloudflare",
+                    subtitle = "Auto-solve Cloudflare challenges (CinemaCity etc.)",
+                    checked = prefs.bypassCloudflare,
+                    onCheckedChange = prefs::updateBypassCloudflare
+                )
+            }
+            item {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Refresh,
+                    title = "Force refresh extensions",
+                    subtitle = "Re-fetch the extension list on every launch",
+                    checked = prefs.forceRefreshExtensions,
+                    onCheckedChange = prefs::updateForceRefreshExtensions
+                )
+            }
+            item {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = "Hide dead results",
+                    subtitle = "Filter out providers that fail to resolve",
+                    checked = prefs.hideDeadResults,
+                    onCheckedChange = prefs::updateHideDeadResults
                 )
             }
             item {

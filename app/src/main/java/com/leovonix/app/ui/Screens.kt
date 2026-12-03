@@ -2645,8 +2645,9 @@ private fun DetailScreen(
                     showDownloadDialog = false
                     coroutineScope.launch {
                         Toast.makeText(context, "Resolving $q stream for download...", Toast.LENGTH_SHORT).show()
-                        val streamUrl = if (dlMedia.videoUrl.isNotBlank() && q == "1080p") dlMedia.videoUrl
-                                        else catalog.resolve(dlMedia, preferredQuality = q)
+                        val streamUrl = if (dlMedia.videoUrl.isNotBlank() && q == "1080p" && (dlMedia.videoUrl.contains(".mp4", true) || dlMedia.videoUrl.contains(".mkv", true)))
+                            dlMedia.videoUrl
+                        else catalog.resolveDownloadUrl(dlMedia, preferredQuality = q)
                         if (!streamUrl.isNullOrBlank()) {
                             AppDownloader.enqueueDownload(context, streamUrl, "${dlMedia.title} [$q]")
                             Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()

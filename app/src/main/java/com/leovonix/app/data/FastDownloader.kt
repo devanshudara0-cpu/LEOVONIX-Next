@@ -61,13 +61,55 @@ object FastDownloader {
     }
 
     private suspend fun download(task: Task, headers: Map<String, String>) = withContext(Dispatchers.IO) {
-        val length = probeLength(task.url, headers)
-        if (length <= MIN_SPLIT) {
-            downloadSingle(task, length, headers)
+        if (task.url.contains(".m3u8", true)) {
+            downloadHLS(task, headers)
         } else {
-            downloadMulti(task, length, headers)
+            val length = probeLength(task.url, headers)
+            if (length <= MIN_SPLIT) {
+                downloadSingle(task, length, headers)
+            } else {
+                downloadMulti(task, length, headers)
+            }
         }
         task.status = STATUS_COMPLETE
+    }
+
+    private fun getText(url: String, headers: Map<String, String>): String {
+        val b = Request.Builder().url(url)
+        headers.forEach { (k, v) -> b.header(k, v) }
+        client.newCall(b.build()).execute().use { resp ->
+            return resp.body?.string() ?: ""
+        }
+    }
+
+    private fun resolveUrl(base: String, rel: String): String {
+        if (rel.startsWith("http://", true) || rel.startsWith("https://", true)) return rel
+        return java.net.URI(base).resolve(rel).toString()
+    }
+
+    private suspend fun downloadHLS(task: Task, headers: Map<String, String>) {
+        val raw = getText(task.url, headers)
+        // Master playlist -> pick first variant stream.
+        val variant = Regex("""#EXT-X-STREAM-INF:[^\n]*\n([^\n]+)""").find(raw)?.groupValues?.get(1)
+        val playlistUrl = if (variant != null) resolveUrl(task.url, variant) else task.url
+        val media = if (variant != null) getText(playlistUrl, headers) else raw
+        // Segment lines are non-comment, non-empty lines.
+        val segments = Regex("""(?m)^([^#\s][^\s]*)""").findAll(media)
+            .map { resolveUrl(playlistUrl, it.groupValues[1]) }.toList()
+        val out = RandomAccessFile(task.file, "rw")
+        out.use { f ->
+            f.setLength(0)
+            for (seg in segments) {
+                val b = Request.Builder().url(seg)
+                headers.forEach { (k, v) -> b.header(k, v) }
+                client.newCall(b.build()).execute().use { resp ->
+                    val body = resp.body ?: return@use
+                    body.byteStream().copyTo(f)
+                    task.bytesDownloaded.addAndGet(body.contentLength().coerceAtLeast(0))
+                }
+            }
+        }
+        task.totalBytes.set(task.bytesDownloaded.get())
     }
 
     private fun probeLength(url: String, headers: Map<String, String>): Long {

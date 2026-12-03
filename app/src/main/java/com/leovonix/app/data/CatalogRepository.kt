@@ -722,6 +722,18 @@ class CatalogRepository(
         return resolveStreams(media, preferredQuality).candidates.firstOrNull()?.url
     }
 
+    /**
+     * Resolve a DOWNLOAD url. Prefers a progressive .mp4/.mkv over an .m3u8 HLS playlist —
+     * downloading an .m3u8 yields a 300-400 KB playlist file (not the video), which fails with
+     * "Source error" on open. Falls back to the first candidate if only HLS is available.
+     */
+    suspend fun resolveDownloadUrl(media: Media, preferredQuality: String = "1080p"): String? {
+        val candidates = resolveStreams(media, preferredQuality).candidates
+        return candidates.firstOrNull {
+            it.url.contains(".mp4", true) || it.url.contains(".mkv", true) || it.url.contains(".webm", true)
+        }?.url ?: candidates.firstOrNull()?.url
+    }
+
     private suspend fun extractViaBuiltInExtractors(
         url: String,
         sourceName: String,

@@ -228,10 +228,15 @@ fun PlayerScreen(
     }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 180_000, 2_000, 4_000)
-            // 4K bitrates make a time-only buffer (180 s) huge; cap by size so it cannot exhaust the heap.
+            // 30 s min buffer + size-prioritize made playback wait ~30 s (or 96 MB) before
+            // starting -> constant lag even on fast 5G / YouTube. Use a small time buffer so
+            // playback starts in ~2 s and stays ahead of slow CDNs.
+            .setBufferDurationsMs(2_000, 60_000, 1_000, 2_000)
+            // 4K bitrates make a time-only buffer (60 s) huge; cap by size so it cannot exhaust the heap.
             .setTargetBufferBytes(96 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            // Prioritize time over size: start playing once the time buffer is reached, don't
+            // wait to fill 96 MB (that wait was the lag).
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
     val exoPlayer = remember(media.id) {

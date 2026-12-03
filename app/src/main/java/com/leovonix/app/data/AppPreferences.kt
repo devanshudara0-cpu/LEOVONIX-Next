@@ -13,8 +13,6 @@ class AppPreferences(context: Context) {
 
     init {
         cachedMedia().forEach(MediaRegistry::register)
-        Network.bypassCloudflareEnabled = bypassCloudflare
-        Network.hideDeadResults = hideDeadResults
     }
 
     var audioLanguage by mutableStateOf(prefs.getString(KEY_AUDIO, "original") ?: "original")
@@ -37,6 +35,11 @@ class AppPreferences(context: Context) {
 
     var hideDeadResults by mutableStateOf(prefs.getBoolean(KEY_HIDE_DEAD, false))
         private set
+
+    init {
+        Network.bypassCloudflareEnabled = bypassCloudflare
+        Network.hideDeadResults = hideDeadResults
+    }
 
     var watchlist by mutableStateOf(
         (prefs.getStringSet(KEY_WATCHLIST, emptySet()) ?: emptySet()).toSet()

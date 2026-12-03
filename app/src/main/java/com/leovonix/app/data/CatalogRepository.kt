@@ -320,6 +320,13 @@ class CatalogRepository(
         if (trimmed.isBlank()) return@coroutineScope demoCatalog
         if (trimmed.length < 2) return@coroutineScope demoCatalog.filter { it.matches(trimmed) }
 
+        searchCache[trimmed.lowercase()]?.let { cached ->
+            if (System.currentTimeMillis() - cached.first < SEARCH_CACHE_TTL_MS) {
+                LogBuffer.d(SEARCH_TAG, "search cache hit: '$trimmed' (${cached.second.size} results)")
+                return@coroutineScope cached.second
+            }
+        }
+
         val local = demoCatalog.filter { it.matches(trimmed) }
         val normalizedQuery = normalizeQuery(trimmed)
         val queries = expandQuery(trimmed)
@@ -398,6 +405,7 @@ class CatalogRepository(
             "Search '$trimmed' -> ${sorted.size} results (cs3Loaded=$loadedCs3Count, cs3Results=${cs3Results.size}, fallback=${legacyFallbackResults.size}, cinemeta=${cinemetaResults.size})"
         )
         MediaRegistry.register(sorted)
+        searchCache[trimmed.lowercase()] = System.currentTimeMillis() to sorted
         sorted
     }
 
@@ -1205,6 +1213,10 @@ class CatalogRepository(
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
 
         private const val SEARCH_TAG = "LEOVONIX_Search"
+        // Cache search results (per normalized query) so going back from a detail page
+        // doesn't re-run all 37 providers (that re-search was the back-button lag).
+        private val searchCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Media>>>()
+        private const val SEARCH_CACHE_TTL_MS = 5 * 60_000L
         // Max providers searched in parallel — caps peak memory (all-at-once OOM-crashes
         // when every extension is enabled).
         private const val SEARCH_BATCH_SIZE = 8

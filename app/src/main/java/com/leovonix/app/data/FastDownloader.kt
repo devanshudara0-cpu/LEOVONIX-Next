@@ -33,8 +33,19 @@ object FastDownloader {
         @Volatile var status: Int = STATUS_RUNNING
     )
 
-    private const val SEGMENTS = 6
+    @Volatile
+    private var segments = 6
+
+    @Volatile
+    private var maxParallel = 10
+
+    private val running = AtomicLong(0)
     private const val MIN_SPLIT = 2L * 1024 * 1024
+
+    fun updateConfig(parallel: Int, connections: Int) {
+        maxParallel = parallel.coerceIn(1, 10)
+        segments = connections.coerceIn(1, 10)
+    }
 
     private val tasks = ConcurrentHashMap<Long, Task>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,8 +64,16 @@ object FastDownloader {
         val task = Task(id = id, title = title, url = url, file = destFile)
         tasks[id] = task
         scope.launch {
-            runCatching { download(task, headers) }.onFailure {
-                task.status = STATUS_FAILED
+            while (running.get() >= maxParallel) {
+                delay(200)
+            }
+            running.incrementAndGet()
+            try {
+                runCatching { download(task, headers) }.onFailure {
+                    task.status = STATUS_FAILED
+                }
+            } finally {
+                running.decrementAndGet()
             }
         }
         return id
@@ -154,10 +173,10 @@ object FastDownloader {
 
     private suspend fun downloadMulti(task: Task, length: Long, headers: Map<String, String>) = coroutineScope {
         task.totalBytes.set(length)
-        val seg = length / SEGMENTS
-        val jobs = (0 until SEGMENTS).map { i ->
+        val seg = length / segments
+        val jobs = (0 until segments).map { i ->
             val start = i * seg
-            val end = if (i == SEGMENTS - 1) length - 1 else (start + seg - 1)
+            val end = if (i == segments - 1) length - 1 else (start + seg - 1)
             async {
                 val b = Request.Builder()
                     .url(task.url)

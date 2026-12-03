@@ -36,9 +36,16 @@ class AppPreferences(context: Context) {
     var hideDeadResults by mutableStateOf(prefs.getBoolean(KEY_HIDE_DEAD, false))
         private set
 
+    var parallelDownloads by mutableStateOf(prefs.getInt(KEY_PARALLEL_DL, 10))
+        private set
+
+    var concurrentConnections by mutableStateOf(prefs.getInt(KEY_CONN_CONN, 6))
+        private set
+
     init {
         Network.bypassCloudflareEnabled = bypassCloudflare
         Network.hideDeadResults = hideDeadResults
+        FastDownloader.updateConfig(parallelDownloads, concurrentConnections)
     }
 
     var watchlist by mutableStateOf(
@@ -87,6 +94,18 @@ class AppPreferences(context: Context) {
         hideDeadResults = enabled
         Network.hideDeadResults = enabled
         prefs.edit().putBoolean(KEY_HIDE_DEAD, enabled).apply()
+    }
+
+    fun updateParallelDownloads(value: Int) {
+        parallelDownloads = value.coerceIn(1, 10)
+        prefs.edit().putInt(KEY_PARALLEL_DL, parallelDownloads).apply()
+        FastDownloader.updateConfig(parallelDownloads, concurrentConnections)
+    }
+
+    fun updateConcurrentConnections(value: Int) {
+        concurrentConnections = value.coerceIn(1, 10)
+        prefs.edit().putInt(KEY_CONN_CONN, concurrentConnections).apply()
+        FastDownloader.updateConfig(parallelDownloads, concurrentConnections)
     }
 
     fun toggleWatchlist(id: String) {
@@ -219,6 +238,8 @@ class AppPreferences(context: Context) {
         const val KEY_BYPASS_CF = "bypass_cloudflare"
         const val KEY_FORCE_REFRESH = "force_refresh_extensions"
         const val KEY_HIDE_DEAD = "hide_dead_results"
+        const val KEY_PARALLEL_DL = "parallel_downloads"
+        const val KEY_CONN_CONN = "concurrent_connections"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
         const val KEY_WATCH_HISTORY = "watch_history"

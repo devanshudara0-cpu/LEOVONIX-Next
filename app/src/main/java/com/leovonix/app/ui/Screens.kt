@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -1016,6 +1017,8 @@ private fun SettingsScreen(
     val context = LocalContext.current
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showParallelDialog by remember { mutableStateOf(false) }
+    var showConnDialog by remember { mutableStateOf(false) }
 
     ScreenBackground {
         LazyColumn(
@@ -1142,6 +1145,26 @@ private fun SettingsScreen(
                     }
                 )
             }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("Downloads")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Parallel downloads",
+                    subtitle = "How many files download at once (1-10)",
+                    onClick = { showParallelDialog = true }
+                )
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Speed,
+                    title = "Concurrent connections",
+                    subtitle = "Connections per file (1-10) — higher = faster",
+                    onClick = { showConnDialog = true }
+                )
+            }
             item { AboutCard() }
         }
     }
@@ -1172,6 +1195,65 @@ private fun SettingsScreen(
             onDismiss = { showSubtitleDialog = false }
         )
     }
+    if (showParallelDialog) {
+        NumberDialog(
+            title = "Parallel downloads",
+            subtitle = "Files downloading at once",
+            selected = prefs.parallelDownloads,
+            onSelect = prefs::updateParallelDownloads,
+            onDismiss = { showParallelDialog = false }
+        )
+    }
+    if (showConnDialog) {
+        NumberDialog(
+            title = "Concurrent connections",
+            subtitle = "Connections per file (higher = faster)",
+            selected = prefs.concurrentConnections,
+            onSelect = prefs::updateConcurrentConnections,
+            onDismiss = { showConnDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun NumberDialog(
+    title: String,
+    subtitle: String,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = {
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))
+                (1..10).forEach { n ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { onSelect(n); onDismiss() },
+                        color = if (n == selected) NeonCyan.copy(alpha = 0.2f) else ElevatedSurface,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = n.toString(),
+                            color = if (n == selected) NeonCyan else TextPrimary,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = NeonCyan) }
+        }
+    )
 }
 
 @Composable
@@ -1403,15 +1485,24 @@ private fun languageLabel(code: String): String = when (code) {
 @Composable
 private fun DownloadQualityDialog(
     mediaTitle: String,
+    catalog: CatalogRepository,
+    media: com.leovonix.app.data.Media,
     onSelectQuality: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // Resolve actual available qualities (cached streams) — don't show 4K when only 720p exists.
+    val availableQualities = remember(media.id) {
+        val cached = MediaRegistry.getQualityStreams(media.id)?.keys.orEmpty()
+        if (cached.isNotEmpty()) cached.toList() else listOf("1080p", "720p", "480p")
+    }
     val qualities = listOf(
         "4K" to "4K Ultra HD (2160p)",
         "1080p" to "1080p Full HD (Recommended)",
         "720p" to "720p HD (Balanced)",
         "480p" to "480p SD (Data Saver)"
-    )
+    ).filter { (qKey, _) ->
+        availableQualities.contains(qKey) || availableQualities.contains("Auto")
+    }.ifEmpty { listOf("1080p" to "1080p (Auto)") }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardSurface,
@@ -2641,6 +2732,8 @@ private fun DetailScreen(
             val dlMedia = downloadTarget!!
             DownloadQualityDialog(
                 mediaTitle = dlMedia.title,
+                catalog = catalog,
+                media = dlMedia,
                 onSelectQuality = { q ->
                     showDownloadDialog = false
                     coroutineScope.launch {

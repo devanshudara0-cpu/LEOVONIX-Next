@@ -119,10 +119,10 @@
 -keep class com.tvtwofourseven.** { *; }
 
 # Keep plugin entry point classes & CloudStream 3 SDK ABI for dynamic PathClassLoader plugins
--keep class com.lagradost.** { *; }
--keep interface com.lagradost.** { *; }
--keep enum com.lagradost.** { *; }
--dontwarn com.lagradost.**
+-keep class com.leovonix.** { *; }
+-keep interface com.leovonix.** { *; }
+-keep enum com.leovonix.** { *; }
+-dontwarn com.leovonix.**
 
 -keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
@@ -147,9 +147,9 @@
 -keep class io.github.anilbeesetti.** { *; }
 -dontwarn io.github.anilbeesetti.**
 -keep class kotlin.reflect.** { *; }
--keep class * extends com.lagradost.cloudstream3.plugins.BasePlugin { *; }
--keep class * extends com.lagradost.cloudstream3.MainAPI { *; }
--keep class * extends com.lagradost.cloudstream3.utils.ExtractorApi { *; }
+-keep class * extends com.leovonix.cloudstream3.plugins.BasePlugin { *; }
+-keep class * extends com.leovonix.cloudstream3.MainAPI { *; }
+-keep class * extends com.leovonix.cloudstream3.utils.ExtractorApi { *; }
 
 -keep class * implements com.leovonix.app.data.PluginLoader$PluginApi { *; }
 -keepclassmembers class * implements com.leovonix.app.data.PluginLoader$PluginApi {

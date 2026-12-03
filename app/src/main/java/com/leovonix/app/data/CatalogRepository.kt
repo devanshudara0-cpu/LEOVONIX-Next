@@ -124,7 +124,7 @@ class CatalogRepository(
     private suspend fun searchPlugin(extension: ExtensionInfo, query: String): List<Media> {
         val extId = normalizedId(extension.id)
         var pluginError: String? = null
-        val plugin = store.pluginLoader.loadPlugin(extension) as? PluginLoader.CloudStreamPluginApi
+        val plugin = store.pluginLoader.loadPlugin(extension) as? PluginLoader.LeoPluginApi
         val pluginResults = if (plugin != null) {
             withContext(Dispatchers.IO) {
                 try {
@@ -493,7 +493,7 @@ class CatalogRepository(
         return results
     }
 
-    /** Load full details & seasons via CloudStream .cs3 `load()` first, falling back to Cinemeta/LeoScrapers. */
+    /** Load full details & seasons via Leo .cs3 `load()` first, falling back to Cinemeta/LeoScrapers. */
     suspend fun loadEpisodes(media: Media): List<Season> {
         if (media.seasons.isNotEmpty()) return media.seasons
 
@@ -713,7 +713,7 @@ class CatalogRepository(
         val links = java.util.Collections.synchronizedList(mutableListOf<StreamCandidate>())
         withContext(Dispatchers.IO) {
             runCatching {
-                com.lagradost.cloudstream3.utils.loadExtractor(
+                com.leovonix.core.utils.loadExtractor(
                     url = url,
                     referer = null,
                     subtitleCallback = { s ->
@@ -1043,7 +1043,7 @@ class CatalogRepository(
                 h > 0 -> 360
                 else -> 0
             }
-            // 400 is CloudStream's Qualities.Unknown, not a real 400p.
+            // 400 is Leo's Qualities.Unknown, not a real 400p.
             if (c.quality > 0 && c.quality != 400) return bucket(c.quality)
             val text = "${c.name} ${c.qualityLabel} ${c.url}".lowercase()
             return when {

@@ -2,28 +2,28 @@ package com.leovonix.app.data
 
 import android.content.Context
 import android.util.Log
-import com.lagradost.cloudstream3.AnimeLoadResponse
-import com.lagradost.cloudstream3.AnimeSearchResponse
-import com.lagradost.cloudstream3.DubStatus
-import com.lagradost.cloudstream3.LiveSearchResponse
-import com.lagradost.cloudstream3.LiveStreamLoadResponse
-import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.MainAPI
-import com.lagradost.cloudstream3.MainPageRequest
-import com.lagradost.cloudstream3.MovieLoadResponse
-import com.lagradost.cloudstream3.MovieSearchResponse
-import com.lagradost.cloudstream3.SearchResponse
-import com.lagradost.cloudstream3.SubtitleFile
-import com.lagradost.cloudstream3.TvSeriesLoadResponse
-import com.lagradost.cloudstream3.TvSeriesSearchResponse
-import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.plugins.LoadedPluginRecord
-import com.lagradost.cloudstream3.plugins.PluginManager
-import com.lagradost.cloudstream3.utils.DrmExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.Qualities
+import com.leovonix.core.AnimeLoadResponse
+import com.leovonix.core.AnimeSearchResponse
+import com.leovonix.core.DubStatus
+import com.leovonix.core.LiveSearchResponse
+import com.leovonix.core.LiveStreamLoadResponse
+import com.leovonix.core.LoadResponse
+import com.leovonix.core.MainAPI
+import com.leovonix.core.MainPageRequest
+import com.leovonix.core.MovieLoadResponse
+import com.leovonix.core.MovieSearchResponse
+import com.leovonix.core.SearchResponse
+import com.leovonix.core.SubtitleFile
+import com.leovonix.core.TvSeriesLoadResponse
+import com.leovonix.core.TvSeriesSearchResponse
+import com.leovonix.core.TvType
+import com.leovonix.core.plugins.LoadedPluginRecord
+import com.leovonix.core.plugins.PluginManager
+import com.leovonix.core.utils.DrmExtractorLink
+import com.leovonix.core.utils.ExtractorLink
+import com.leovonix.core.utils.ExtractorLinkPlayList
+import com.leovonix.core.utils.ExtractorLinkType
+import com.leovonix.core.utils.Qualities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,7 +41,7 @@ class PluginLoader(
 ) {
     class PluginNotPublishedException(message: String) : Exception(message)
 
-    private val pluginCache = ConcurrentHashMap<String, CloudStreamPluginApi>()
+    private val pluginCache = ConcurrentHashMap<String, LeoPluginApi>()
     private val loadErrors = ConcurrentHashMap<String, String>()
     private val unavailableIds = ConcurrentHashMap.newKeySet<String>()
     private val downloadLocks = ConcurrentHashMap<String, Mutex>()
@@ -113,7 +113,7 @@ class PluginLoader(
 
     fun loadedPluginCount(): Int = PluginManager.plugins.size
 
-    fun getLoadedPlugin(extensionId: String): CloudStreamPluginApi? =
+    fun getLoadedPlugin(extensionId: String): LeoPluginApi? =
         pluginCache[extensionId.lowercase()]
 
     suspend fun loadPlugin(extension: ExtensionInfo): PluginApi? {
@@ -128,7 +128,7 @@ class PluginLoader(
 
             withContext(Dispatchers.IO) {
                 try {
-                    Network.initCloudStreamClients(context)
+                    Network.initLeoClients(context)
                     val pluginFile = downloadPlugin(extension)
                     val record = PluginManager.loadSinglePlugin(
                         context = context,
@@ -152,7 +152,7 @@ class PluginLoader(
                         return@withContext null
                     }
 
-                    val apiWrapper = CloudStreamPluginApi(extension, primaryApi, record)
+                    val apiWrapper = LeoPluginApi(extension, primaryApi, record)
                     loadErrors.remove(key)
                     unavailableIds.remove(key)
                     pluginCache[key] = apiWrapper
@@ -256,7 +256,7 @@ class PluginLoader(
         }
     }
 
-    inner class CloudStreamPluginApi(
+    inner class LeoPluginApi(
         private val extension: ExtensionInfo,
         val mainAPI: MainAPI,
         val record: LoadedPluginRecord
@@ -441,7 +441,7 @@ class PluginLoader(
         }
 
         private fun groupEpisodesBySeason(
-            episodes: List<com.lagradost.cloudstream3.Episode>,
+            episodes: List<com.leovonix.core.Episode>,
             seriesUrl: String
         ): List<Season> {
             if (episodes.isEmpty()) return emptyList()

@@ -64,8 +64,8 @@ kotlin {
         optIn.addAll(
             "kotlin.uuid.ExperimentalUuidApi",
             "kotlin.time.ExperimentalTime",
-            "com.lagradost.cloudstream3.InternalAPI",
-            "com.lagradost.cloudstream3.Prerelease",
+            "com.leovonix.core.InternalAPI",
+            "com.leovonix.core.Prerelease",
             "kotlinx.serialization.ExperimentalSerializationApi",
             "kotlinx.serialization.InternalSerializationApi"
         )

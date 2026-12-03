@@ -128,27 +128,27 @@ object Network {
         .build()
 
     @Volatile
-    private var cloudStreamInitialized = false
+    private var leoInitialized = false
 
-    fun initCloudStreamClients(context: android.content.Context) {
-        if (cloudStreamInitialized) return
+    fun initLeoClients(context: android.content.Context) {
+        if (leoInitialized) return
         synchronized(this) {
-            if (cloudStreamInitialized) return
+            if (leoInitialized) return
             val appCtx = context.applicationContext ?: context
-            com.lagradost.cloudstream3.CloudStreamApp.init(appCtx)
-            com.lagradost.cloudstream3.network.buildDefaultClient(appCtx, false).also { okClient ->
-                com.lagradost.cloudstream3.app.baseClient = okClient
+            com.leovonix.core.LeoApp.init(appCtx)
+            com.leovonix.core.network.buildDefaultClient(appCtx, false).also { okClient ->
+                com.leovonix.core.app.baseClient = okClient
             }
-            com.lagradost.cloudstream3.network.buildDefaultClient(appCtx, true).also { insecureClient ->
+            com.leovonix.core.network.buildDefaultClient(appCtx, true).also { insecureClient ->
                 @Suppress("OPT_IN_USAGE")
-                com.lagradost.cloudstream3.insecureApp.baseClient = insecureClient
+                com.leovonix.core.insecureApp.baseClient = insecureClient
             }
             runCatching {
                 org.schabi.newpipe.extractor.NewPipe.init(
-                    com.lagradost.cloudstream3.network.NewPipeOkHttpDownloader
+                    com.leovonix.core.network.NewPipeOkHttpDownloader
                 )
             }
-            cloudStreamInitialized = true
+            leoInitialized = true
         }
     }
 

@@ -120,9 +120,9 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.lagradost.cloudstream3.APIHolder
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.leovonix.core.APIHolder
+import com.leovonix.core.utils.ExtractorLinkType
+import com.leovonix.core.utils.newExtractorLink
 import com.leovonix.app.data.AppPreferences
 import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.Media

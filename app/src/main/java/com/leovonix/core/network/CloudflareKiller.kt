@@ -3,7 +3,7 @@ package com.leovonix.core.network
 import android.util.Log
 import android.webkit.CookieManager
 import androidx.annotation.AnyThread
-import com.leovonix.core.app
+import com.leovonix.app.data.Network
 import com.leovonix.core.mvvm.debugWarning
 import com.leovonix.core.mvvm.safe
 import com.lagradost.nicehttp.Requests.Companion.await
@@ -92,7 +92,7 @@ class CloudflareKiller : Interceptor {
         } ?: emptyMap()
 
         val headers = getHeaders(request.headers.toMap() + userAgentMap, cookies + request.cookies)
-        return app.baseClient.newCall(
+        return Network.client.newCall(
             request.newBuilder()
                 .headers(headers)
                 .build()

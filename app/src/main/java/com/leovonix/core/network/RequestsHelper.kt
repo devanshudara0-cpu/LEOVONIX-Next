@@ -41,6 +41,11 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
                 maxSize = 50L * 1024L * 1024L
             )
         )
+        .apply {
+            if (Network.bypassCloudflareEnabled) {
+                addInterceptor(CloudflareKiller())
+            }
+        }
         .build()
 }
 

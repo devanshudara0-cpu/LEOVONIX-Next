@@ -350,7 +350,12 @@ class CatalogRepository(
         }
 
         // 3. Emergency Cinemeta fallback ONLY when providers return 0 results
-        val providerResults = cs3Results + otherResults + legacyFallbackResults
+        val rawProviderResults = cs3Results + otherResults + legacyFallbackResults
+        val providerResults = if (Network.hideDeadResults && Network.deadProviders.isNotEmpty()) {
+            rawProviderResults.filterNot { m -> m.providerId != null && Network.deadProviders.contains(m.providerId) }
+        } else {
+            rawProviderResults
+        }
         val cinemetaResults = if (providerResults.isEmpty()) {
             Log.i(SEARCH_TAG, "Providers returned 0 results for '$trimmed' — using emergency Cinemeta fallback")
             queries.map { q -> async { searchCinemetaSafe(q) } }.awaitAll().flatten()
@@ -473,11 +478,12 @@ class CatalogRepository(
 
     private suspend fun searchExtensionSafe(ext: ExtensionInfo, query: String): List<Media> {
         val started = System.currentTimeMillis()
-        val results = try {
+            val results = try {
             withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) { searchExtension(ext, query) }
                 ?: run {
                     Log.w(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms")
                     lastSearchDiagnostics[ext.source] = "Failed: Timed out"
+                    Network.deadProviders.add(ext.id)
                     emptyList()
                 }
         } catch (e: CancellationException) {
@@ -486,6 +492,7 @@ class CatalogRepository(
             val root = t.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
             val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown"}$root"
             lastSearchDiagnostics[ext.source] = "Failed: $msg"
+            Network.deadProviders.add(ext.id)
             Log.e(SEARCH_TAG, "${ext.id}: search failed: $msg", t)
             emptyList()
         }

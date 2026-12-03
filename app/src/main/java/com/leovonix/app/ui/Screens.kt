@@ -181,7 +181,7 @@ fun LeoVoniXApp() {
     val mainRoutes = remember { setOf(Routes.Home, Routes.Search, Routes.Library, Routes.Downloads) }
     val showBottomBar = route in mainRoutes
     LaunchedEffect(Unit) {
-        appScope.launch { extensionStore.refreshRemoteExtensions() }
+        appScope.launch { extensionStore.refreshRemoteExtensions(prefs.forceRefreshExtensions) }
     }
 
     Scaffold(

@@ -13,6 +13,8 @@ class AppPreferences(context: Context) {
 
     init {
         cachedMedia().forEach(MediaRegistry::register)
+        Network.bypassCloudflareEnabled = bypassCloudflare
+        Network.hideDeadResults = hideDeadResults
     }
 
     var audioLanguage by mutableStateOf(prefs.getString(KEY_AUDIO, "original") ?: "original")
@@ -69,6 +71,7 @@ class AppPreferences(context: Context) {
 
     fun updateBypassCloudflare(enabled: Boolean) {
         bypassCloudflare = enabled
+        Network.bypassCloudflareEnabled = enabled
         prefs.edit().putBoolean(KEY_BYPASS_CF, enabled).apply()
     }
 
@@ -79,6 +82,7 @@ class AppPreferences(context: Context) {
 
     fun updateHideDeadResults(enabled: Boolean) {
         hideDeadResults = enabled
+        Network.hideDeadResults = enabled
         prefs.edit().putBoolean(KEY_HIDE_DEAD, enabled).apply()
     }
 

@@ -177,12 +177,12 @@ class ExtensionStore(private val context: Context) {
         val failed = results
             .filter { !it.second && !pluginLoader.isUnavailable(it.first) }
             .map { (id, _) -> "$id (${pluginLoader.lastError(id) ?: "unknown error"})" }
-        Log.i(
+        LogBuffer.i(
             "LEOVONIX_ExtStore",
             "Enabled .cs3 plugins ready: $loadedCount/${enabledCs3.size} (skipped 404/unpublished=$skippedUnavailable)"
         )
         if (failed.isNotEmpty()) {
-            Log.w("LEOVONIX_ExtStore", "Failed .cs3 plugins: ${failed.joinToString("; ")}")
+            LogBuffer.w("LEOVONIX_ExtStore", "Failed .cs3 plugins: ${failed.joinToString("; ")}")
         }
         loadedCount to (enabledCs3.size - skippedUnavailable)
     }
@@ -256,7 +256,7 @@ class ExtensionStore(private val context: Context) {
                     }
                 }
             } catch (e: Exception) {
-                Log.e("LEOVONIX_ExtStore", "Failed to fetch remote plugins: ${e.message}", e)
+                LogBuffer.e("LEOVONIX_ExtStore", "Failed to fetch remote plugins: ${e.message}", e)
                 null
             }
         }
@@ -266,7 +266,7 @@ class ExtensionStore(private val context: Context) {
                 remotePluginsCache = remoteList
                 remotePluginsCacheTime = System.currentTimeMillis()
             }
-            Log.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
+            LogBuffer.d("LEOVONIX_ExtStore", "Fetched ${remoteList.size} remote extensions from plugins.json")
         }
 
         installEnabledPlugins()

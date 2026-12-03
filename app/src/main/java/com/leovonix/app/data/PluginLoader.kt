@@ -140,7 +140,7 @@ class PluginLoader(
                         val detail = PluginManager.lastError(pluginFile)
                             ?: "PluginManager returned null for ${extension.id} (${pluginFile.name})"
                         loadErrors[key] = detail
-                        Log.e(TAG, "loadPlugin(${extension.id}) failed: $detail")
+                        LogBuffer.e(TAG, "loadPlugin(${extension.id}) failed: $detail")
                         return@withContext null
                     }
 
@@ -148,7 +148,7 @@ class PluginLoader(
                     if (primaryApi == null) {
                         val msg = "${extension.name} loaded (${record.manifest.pluginClassName}) but registered 0 MainAPIs"
                         loadErrors[key] = msg
-                        Log.e(TAG, msg)
+                        LogBuffer.e(TAG, msg)
                         return@withContext null
                     }
 
@@ -156,18 +156,18 @@ class PluginLoader(
                     loadErrors.remove(key)
                     unavailableIds.remove(key)
                     pluginCache[key] = apiWrapper
-                    Log.i(TAG, "Ready plugin ${extension.id} -> MainAPI='${primaryApi.name}' (${primaryApi.mainUrl})")
+                    LogBuffer.i(TAG, "Ready plugin ${extension.id} -> MainAPI='${primaryApi.name}' (${primaryApi.mainUrl})")
                     apiWrapper
                 } catch (e: PluginNotPublishedException) {
                     unavailableIds.add(key)
                     loadErrors.remove(key)
-                    Log.i(TAG, "Skipping ${extension.id}: ${e.message}")
+                    LogBuffer.i(TAG, "Skipping ${extension.id}: ${e.message}")
                     null
                 } catch (t: Throwable) {
                     val root = t.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
                     val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}$root"
                     loadErrors[key] = msg
-                    Log.e(TAG, "loadPlugin(${extension.id}) threw: $msg", t)
+                    LogBuffer.e(TAG, "loadPlugin(${extension.id}) threw: $msg", t)
                     null
                 }
             }
@@ -242,7 +242,7 @@ class PluginLoader(
             }
             val computedHash = runCatching { PluginManager.sha256Hex(targetFile) }.getOrNull()
             if (expectedHash == null) {
-                Log.i(TAG, "Installed ${targetFile.name} (Phase 1 trust, sha256=${computedHash?.take(12)}...)")
+                LogBuffer.i(TAG, "Installed ${targetFile.name} (Phase 1 trust, sha256=${computedHash?.take(12)}...)")
             } else if (computedHash == null || !computedHash.equals(expectedHash, ignoreCase = true)) {
                 // Never keep a download that fails its plugins.json SHA-256 — delete it so the next attempt re-downloads.
                 runCatching { targetFile.setWritable(true, false) }
@@ -304,7 +304,7 @@ class PluginLoader(
             } catch (_: NotImplementedError) {
                 mainAPI.search(query) ?: emptyList()
             }
-            Log.i(TAG, "${mainAPI.name}.search('$query') -> ${results.size} items")
+            LogBuffer.i(TAG, "${mainAPI.name}.search('$query') -> ${results.size} items")
             val metas = results.map { searchResponseToMeta(it) }
             return PluginSearchResult(metas = metas)
         }
@@ -354,7 +354,7 @@ class PluginLoader(
                 mainAPI.loadLinks(targetData, false, subCallback, linkCallback)
             }.onFailure { err ->
                 errors += "loadLinks(${mainAPI.name}): ${err.message}"
-                Log.w(TAG, "loadLinks error on ${mainAPI.name}: ${err.message}", err)
+                LogBuffer.w(TAG, "loadLinks error on ${mainAPI.name}: ${err.message}", err)
             }
 
             // Fallback: if dataUrl yielded nothing and differs from detail URL, retry directly with detail URL

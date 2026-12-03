@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -122,6 +123,7 @@ import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.ExtensionKind
 import com.leovonix.app.data.ExtensionStore
 import com.leovonix.app.data.ExtensionInfo
+import com.leovonix.app.data.LogBuffer
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
 import com.leovonix.app.data.SearchCache
@@ -145,6 +147,7 @@ object Routes {
     const val Detail = "detail/{mediaId}"
     const val Player = "player/{mediaId}"
     const val Extension = "extension/{extensionId}"
+    const val Logs = "logs"
 
     fun detail(id: String) = "detail/$id"
     fun player(id: String) = "player/$id"
@@ -292,6 +295,9 @@ fun LeoVoniXApp() {
                         onBack = { navController.popBackStack() }
                     )
                 }
+            }
+            composable(Routes.Logs) {
+                LogsScreen(onBack = { navController.popBackStack() })
             }
         }
     }
@@ -1113,6 +1119,14 @@ private fun SettingsScreen(
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("About")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Article,
+                    title = "Logs",
+                    subtitle = "View actual errors (resolve, plugin, Cloudflare)",
+                    onClick = { navController.navigate(Routes.Logs) }
+                )
             }
             item {
                 SettingsRow(
@@ -2766,6 +2780,94 @@ private fun EpisodeItemCard(
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogsScreen(onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var entries by remember { mutableStateOf(LogBuffer.entries()) }
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DeepSurface)
+            .systemBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text(
+                text = "Logs",
+                color = TextPrimary,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = {
+                val text = entries.joinToString("\n") {
+                    "${it.time} ${it.level} ${it.tag}: ${it.msg}"
+                }
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("leovonix-logs", text))
+            }) {
+                Text("Copy", color = TextAccent)
+            }
+            TextButton(onClick = {
+                LogBuffer.clear()
+                entries = LogBuffer.entries()
+            }) {
+                Text("Clear", color = TextAccent)
+            }
+        }
+        if (entries.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No logs yet. Play a title to see errors here.", color = TextMuted)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(entries) { e ->
+                    val color = when (e.level) {
+                        "E" -> Color(0xFFEF4444)
+                        "W" -> Color(0xFFF59E0B)
+                        "I" -> Color(0xFF22C55E)
+                        else -> TextMuted
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "${e.level} ",
+                            color = color,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.width(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = e.tag,
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = e.msg,
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
             }
         }

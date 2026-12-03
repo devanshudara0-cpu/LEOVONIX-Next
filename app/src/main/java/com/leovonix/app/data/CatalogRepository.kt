@@ -88,7 +88,7 @@ class CatalogRepository(
         val plugin = store.pluginLoader.loadPlugin(extension)
         val pluginResults = if (plugin != null) {
             val manifest = runCatching { plugin.getManifest() }
-                .onFailure { err -> Log.e(SEARCH_TAG, "${extension.id} .cs3 getManifest failed: ${err.message}", err) }
+                .onFailure { err -> LogBuffer.e(SEARCH_TAG, "${extension.id} .cs3 getManifest failed: ${err.message}", err) }
                 .getOrNull()
             val catalog = manifest?.catalogs?.firstOrNull { it.id == catalogId }
                 ?: manifest?.catalogs?.firstOrNull { it.type == type }
@@ -99,7 +99,7 @@ class CatalogRepository(
                         val result = plugin.getCatalog(catalog.type, catalog.id, null)
                         result.metas.map { meta -> metaToMedia(meta, extension) }
                     }.onFailure { err ->
-                        Log.e(SEARCH_TAG, "${extension.id} .cs3 home failed: ${err.message}", err)
+                        LogBuffer.e(SEARCH_TAG, "${extension.id} .cs3 home failed: ${err.message}", err)
                     }.getOrDefault(emptyList())
                 }
             } else {
@@ -108,7 +108,7 @@ class CatalogRepository(
         } else {
             val err = store.pluginLoader.lastError(extId)
             if (!err.isNullOrBlank()) {
-                Log.e(SEARCH_TAG, "${extension.id} .cs3 load failed for home(): $err")
+                LogBuffer.e(SEARCH_TAG, "${extension.id} .cs3 load failed for home(): $err")
             }
             emptyList()
         }
@@ -135,13 +135,13 @@ class CatalogRepository(
                 } catch (err: Throwable) {
                     val root = err.cause?.let { " (cause: ${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
                     pluginError = "${err.javaClass.simpleName}: ${err.message ?: "unknown error"}$root"
-                    Log.e(SEARCH_TAG, "${extension.id} (${plugin.mainAPI.name}) .cs3 search failed: $pluginError", err)
+                    LogBuffer.e(SEARCH_TAG, "${extension.id} (${plugin.mainAPI.name}) .cs3 search failed: $pluginError", err)
                     emptyList()
                 }
             }
         } else {
             pluginError = store.pluginLoader.lastError(extId) ?: "Plugin failed to load"
-            Log.e(SEARCH_TAG, "${extension.id} .cs3 load failed before search: $pluginError")
+            LogBuffer.e(SEARCH_TAG, "${extension.id} .cs3 load failed before search: $pluginError")
             emptyList()
         }
 
@@ -291,10 +291,10 @@ class CatalogRepository(
         return withContext(Dispatchers.IO) {
             runCatching {
                 val results = withTimeoutOrNull(10_000L) { scraper() } ?: emptyList()
-                Log.d("LEOVONIX_Search", "$name -> ${results.size} results")
+                LogBuffer.d("LEOVONIX_Search", "$name -> ${results.size} results")
                 results
             }.getOrElse { e ->
-                Log.w("LEOVONIX_Search", "$name failed/timeout: ${e.message}")
+                LogBuffer.w("LEOVONIX_Search", "$name failed/timeout: ${e.message}")
                 emptyList()
             }
         }
@@ -306,9 +306,9 @@ class CatalogRepository(
         val results = runCatching {
             withTimeoutOrNull(SEARCH_OVERALL_TIMEOUT_MS) { doSearch(query) }
         }.onFailure { err ->
-            Log.e(SEARCH_TAG, "search('$query') failed: ${err.message}", err)
+            LogBuffer.e(SEARCH_TAG, "search('$query') failed: ${err.message}", err)
         }.getOrNull() ?: demoCatalog.also {
-            Log.w(SEARCH_TAG, "search('$query') exceeded ${SEARCH_OVERALL_TIMEOUT_MS}ms — falling back to demo catalog")
+            LogBuffer.w(SEARCH_TAG, "search('$query') exceeded ${SEARCH_OVERALL_TIMEOUT_MS}ms — falling back to demo catalog")
         }
 
         MediaRegistry.register(results)
@@ -340,7 +340,7 @@ class CatalogRepository(
         // 2. Only fall back to legacy scrapers if 0 .cs3 plugins are installed/loaded
         val loadedCs3Count = store.pluginLoader.loadedPluginCount()
         val legacyFallbackResults = if (loadedCs3Count == 0) {
-            Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
+            LogBuffer.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
             val enabledIds = enabledExtensions.map { normalizedId(it.id) }.toSet()
             withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) {
                 runBuiltInScrapers(normalizedQuery, enabledIds)
@@ -357,7 +357,7 @@ class CatalogRepository(
             rawProviderResults
         }
         val cinemetaResults = if (providerResults.isEmpty()) {
-            Log.i(SEARCH_TAG, "Providers returned 0 results for '$trimmed' — using emergency Cinemeta fallback")
+            LogBuffer.i(SEARCH_TAG, "Providers returned 0 results for '$trimmed' — using emergency Cinemeta fallback")
             queries.map { q -> async { searchCinemetaSafe(q) } }.awaitAll().flatten()
         } else {
             emptyList()
@@ -382,7 +382,7 @@ class CatalogRepository(
             relevanceScore(media.title, trimmed, media.year, media.rating)
         }
 
-        Log.i(
+        LogBuffer.i(
             SEARCH_TAG,
             "Search '$trimmed' -> ${sorted.size} results (cs3Loaded=$loadedCs3Count, cs3Results=${cs3Results.size}, fallback=${legacyFallbackResults.size}, cinemeta=${cinemetaResults.size})"
         )
@@ -436,7 +436,7 @@ class CatalogRepository(
             otherJobs.forEach { it.join() }
 
             if (store.pluginLoader.loadedPluginCount() == 0) {
-                Log.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
+                LogBuffer.w(SEARCH_TAG, "0 .cs3 plugins installed/loaded — falling back to legacy scrapers for '$trimmed'")
                 val enabledIds = enabledExtensions.map { normalizedId(it.id) }.toSet()
                 val fallback = withTimeoutOrNull(SCRAPER_FALLBACK_TIMEOUT_MS) {
                     runBuiltInScrapers(normalizedQuery, enabledIds)
@@ -445,7 +445,7 @@ class CatalogRepository(
             }
 
             if (providerHitCount.get() == 0) {
-                Log.i(SEARCH_TAG, "All active providers returned 0 results for '$trimmed' — running emergency Cinemeta fallback")
+                LogBuffer.i(SEARCH_TAG, "All active providers returned 0 results for '$trimmed' — running emergency Cinemeta fallback")
                 supervisorScope {
                     queries.forEach { q ->
                         launch { emitFresh(searchCinemetaSafe(q), fromProvider = false) }
@@ -466,13 +466,13 @@ class CatalogRepository(
             }
         } ?: emptyList<Media>().also {
             lastSearchDiagnostics["Cinemeta"] = "Timed out"
-            Log.d(SEARCH_TAG, "cinemeta: timed out after ${CINEMETA_TIMEOUT_MS}ms for '$query'")
+            LogBuffer.d(SEARCH_TAG, "cinemeta: timed out after ${CINEMETA_TIMEOUT_MS}ms for '$query'")
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         lastSearchDiagnostics["Cinemeta"] = "Failed: ${e.message}"
-        Log.d(SEARCH_TAG, "cinemeta: failed for '$query': ${e.message}")
+        LogBuffer.d(SEARCH_TAG, "cinemeta: failed for '$query': ${e.message}")
         emptyList()
     }
 
@@ -481,7 +481,7 @@ class CatalogRepository(
             val results = try {
             withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) { searchExtension(ext, query) }
                 ?: run {
-                    Log.w(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms")
+                    LogBuffer.w(SEARCH_TAG, "${ext.id}: search timed out after ${PROVIDER_SEARCH_TIMEOUT_MS}ms")
                     lastSearchDiagnostics[ext.source] = "Failed: Timed out"
                     Network.deadProviders.add(ext.id)
                     emptyList()
@@ -493,10 +493,10 @@ class CatalogRepository(
             val msg = "${t.javaClass.simpleName}: ${t.message ?: "unknown"}$root"
             lastSearchDiagnostics[ext.source] = "Failed: $msg"
             Network.deadProviders.add(ext.id)
-            Log.e(SEARCH_TAG, "${ext.id}: search failed: $msg", t)
+            LogBuffer.e(SEARCH_TAG, "${ext.id}: search failed: $msg", t)
             emptyList()
         }
-        Log.d(SEARCH_TAG, "${ext.id}: ${results.size} results in ${System.currentTimeMillis() - started}ms")
+        LogBuffer.d(SEARCH_TAG, "${ext.id}: ${results.size} results in ${System.currentTimeMillis() - started}ms")
         return results
     }
 
@@ -513,10 +513,10 @@ class CatalogRepository(
                 val details = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
                         runCatching { plugin.loadDetails(media.providerItemId) }
-                            .onFailure { err -> Log.w("LEOVONIX_Detail", "loadDetails failed on ${extension.id}: ${err.message}") }
+                            .onFailure { err -> LogBuffer.w("LEOVONIX_Detail", "loadDetails failed on ${extension.id}: ${err.message}") }
                             .getOrNull()
                     } ?: run {
-                        Log.w("LEOVONIX_Detail", "loadDetails timed out after ${DETAILS_TIMEOUT_MS}ms on ${extension.id}")
+                        LogBuffer.w("LEOVONIX_Detail", "loadDetails timed out after ${DETAILS_TIMEOUT_MS}ms on ${extension.id}")
                         null
                     }
                 }
@@ -592,7 +592,7 @@ class CatalogRepository(
         val raw = withTimeoutOrNull(RESOLVE_OVERALL_TIMEOUT_MS) {
             resolveStreamsUnsorted(media, preferredQuality)
         } ?: run {
-            Log.w("LEOVONIX_Resolve", "resolveStreams('${media.title}') exceeded ${RESOLVE_OVERALL_TIMEOUT_MS}ms")
+            LogBuffer.w("LEOVONIX_Resolve", "resolveStreams('${media.title}') exceeded ${RESOLVE_OVERALL_TIMEOUT_MS}ms")
             return ResolvedStreams(candidates = emptyList(), errors = listOf("Timed out after ${RESOLVE_OVERALL_TIMEOUT_MS}ms"))
         }
         if (raw.candidates.isEmpty()) return raw
@@ -671,11 +671,11 @@ class CatalogRepository(
                             plugin.loadStreams(target, preferredQuality)
                         }.onFailure { err ->
                             errors += "${extension.name} (.cs3): ${err.message}"
-                            Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams error: ${err.message}")
+                            LogBuffer.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams error: ${err.message}")
                         }.getOrNull()
                     } ?: run {
                         errors += "${extension.name} (.cs3): timed out after ${PRIMARY_RESOLVE_TIMEOUT_MS}ms"
-                        Log.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams timed out after ${PRIMARY_RESOLVE_TIMEOUT_MS}ms")
+                        LogBuffer.w("LEOVONIX_Resolve", "Plugin ${extension.id} loadStreams timed out after ${PRIMARY_RESOLVE_TIMEOUT_MS}ms")
                         null
                     }
                 }
@@ -818,7 +818,7 @@ class CatalogRepository(
                     null
                 }
                 if (resolved != null && resolved.candidates.isNotEmpty()) {
-                    Log.i("LEOVONIX_Resolve", "Cross-source .cs3 fallback: '${media.title}' resolved via ${ext.name}")
+                    LogBuffer.i("LEOVONIX_Resolve", "Cross-source .cs3 fallback: '${media.title}' resolved via ${ext.name}")
                     aggregated += resolved.candidates
                     providersUsed += ext.source
                 }
@@ -852,7 +852,7 @@ class CatalogRepository(
                 }
                 val url = withTimeoutOrNull(18_000) { resolveVia(pid, epDataLink ?: link, effectiveQuality) }
                 if (!url.isNullOrBlank()) {
-                    Log.i("LEOVONIX_Resolve", "Cross-source scraper fallback: '${media.title}' (${media.year}) resolved via $pid")
+                    LogBuffer.i("LEOVONIX_Resolve", "Cross-source scraper fallback: '${media.title}' (${media.year}) resolved via $pid")
                     aggregated += StreamCandidate(url = url, name = pid, source = pid, kind = inferKind(url))
                     providersUsed += "$pid (fallback)"
                 }
@@ -879,7 +879,7 @@ class CatalogRepository(
         }
 
         if (aggregated.isEmpty()) {
-            Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
+            LogBuffer.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
             return ResolvedStreams(candidates = emptyList(), errors = priorErrors)
         }
 
@@ -953,7 +953,7 @@ class CatalogRepository(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w("LEOVONIX_Resolve", "resolveStream failed on $providerId: ${e.message}")
+        LogBuffer.w("LEOVONIX_Resolve", "resolveStream failed on $providerId: ${e.message}")
         null
     }
 
@@ -1050,7 +1050,7 @@ class CatalogRepository(
                 }.getOrNull()
             } ?: continue
             if (!url.isNullOrBlank()) {
-                Log.i("LEOVONIX_Resolve", "Universal resolver: '${media.title}' -> $url")
+                LogBuffer.i("LEOVONIX_Resolve", "Universal resolver: '${media.title}' -> $url")
                 return url
             }
         }

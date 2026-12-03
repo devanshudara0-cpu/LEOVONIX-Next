@@ -1107,16 +1107,18 @@ class CatalogRepository(
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
 
         private const val SEARCH_TAG = "LEOVONIX_Search"
-        private const val CINEMETA_TIMEOUT_MS = 8_000L
-        private const val PROVIDER_SEARCH_TIMEOUT_MS = 20_000L
-        private const val SCRAPER_FALLBACK_TIMEOUT_MS = 10_000L
-        private const val DETAILS_TIMEOUT_MS = 15_000L
-        private const val PRIMARY_RESOLVE_TIMEOUT_MS = 15_000L
+        private const val CINEMETA_TIMEOUT_MS = 6_000L
+        private const val PROVIDER_SEARCH_TIMEOUT_MS = 8_000L
+        private const val SCRAPER_FALLBACK_TIMEOUT_MS = 8_000L
+        private const val DETAILS_TIMEOUT_MS = 10_000L
+        private const val PRIMARY_RESOLVE_TIMEOUT_MS = 10_000L
 
         // Outer safety nets: individual stages below this are already time-capped, but a hung
         // plugin call that slips past one of those caps must still not spin the loader forever.
-        private const val SEARCH_OVERALL_TIMEOUT_MS = 45_000L
-        private const val RESOLVE_OVERALL_TIMEOUT_MS = 45_000L
+        // Kept short so a dead/Cloudflare-blocked provider fails fast and the UI shows results
+        // (or the empty/error state) instead of an endless "Searching…/Resolving…" spinner.
+        private const val SEARCH_OVERALL_TIMEOUT_MS = 20_000L
+        private const val RESOLVE_OVERALL_TIMEOUT_MS = 20_000L
 
         /**
          * Turns a scraped release title into a clean search query, e.g.

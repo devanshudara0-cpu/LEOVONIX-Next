@@ -341,7 +341,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/MovieRulzHD.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Movierulzhd.cs3",
         enabled = false,
         removable = false
     ),
@@ -401,7 +401,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/5MovieRulz.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Fivemovierulz.cs3",
         enabled = false,
         removable = false
     ),
@@ -566,7 +566,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/TamilBlasters.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Tamilblasters.cs3",
         enabled = false,
         removable = false
     ),
@@ -581,7 +581,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Global",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/PiratexPlay.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Piratexplay.cs3",
         enabled = false,
         removable = false
     ),
@@ -626,7 +626,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Anime",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/KickassAnime.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Kickassanime.cs3",
         enabled = false,
         removable = false
     ),
@@ -656,7 +656,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Global",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/KissAsian.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Kissasian.cs3",
         enabled = false,
         removable = false
     ),
@@ -716,7 +716,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Global",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/TopDocumentaryFilms.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Topdocumentaryfilms.cs3",
         enabled = false,
         removable = false
     ),
@@ -731,7 +731,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Live TV & Sports",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/TimefourTV.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/TimefourTv.cs3",
         enabled = false,
         removable = false
     ),
@@ -746,7 +746,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Live TV & Sports",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/TVTwoFourSeven.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Tvtwofourseven.cs3",
         enabled = false,
         removable = false
     ),
@@ -791,7 +791,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Movies 4K",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/UHDMoviesProvider.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/UHDmoviesProvider.cs3",
         enabled = false,
         removable = false
     ),
@@ -806,7 +806,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/ZinkMovies.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Zinkmovies.cs3",
         enabled = false,
         removable = false
     ),
@@ -821,7 +821,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Movies 4K",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/4KHDHub.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/FourKHDHub.cs3",
         enabled = false,
         removable = false
     ),
@@ -836,7 +836,7 @@ val builtInExtensions: List<ExtensionInfo> = listOf(
         author = "Devanshu (@Dara_OG)",
         kind = ExtensionKind.PLUGIN_CS3,
         category = "Bollywood & Hindi",
-        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/HDMovie2.cs3",
+        url = "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/builds/Hdmovie2.cs3",
         enabled = false,
         removable = false
     )

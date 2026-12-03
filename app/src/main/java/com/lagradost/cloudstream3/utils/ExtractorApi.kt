@@ -1341,6 +1341,12 @@ val extractorApis: AtomicMutableList<ExtractorApi> = atomicListOf(
     Vids(),
     Playmate(),
     Hexload(),
+
+    // Registered after audit: concrete ExtractorApi subclasses that were defined but missing.
+    Chillx(),
+    Filegram(),
+    GMPlayer(),
+    Slmaxed(),
 )
 
 

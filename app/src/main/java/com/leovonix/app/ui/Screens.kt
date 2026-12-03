@@ -1,5 +1,6 @@
 package com.leovonix.app.ui
 
+import com.leovonix.app.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1269,7 +1270,7 @@ private fun AboutCard() {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "LEOVONIX v1.0.1",
+                text = "LEOVONIX v${BuildConfig.VERSION_NAME}",
                 color = TextPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold

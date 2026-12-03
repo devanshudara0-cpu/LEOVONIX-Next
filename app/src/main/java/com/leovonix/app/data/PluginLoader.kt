@@ -535,6 +535,21 @@ class PluginLoader(
         const val PREFIX_URL = "cs3url|"
         const val PREFIX_EP_DATA = "cs3ep|"
 
+        /**
+         * True when [url] is a direct media/container endpoint ExoPlayer can open.
+         * Intermediate HTML/PHP/ASP embed pages (text/html) are rejected up front so they
+         * never reach the player as "unsupported format (Source error)". Extensionless CDN
+         * links are kept — sniffStreamKind() in the player confirms their real type.
+         */
+        fun isLikelyStreamUrl(url: String): Boolean {
+            val path = url.substringBefore('?').substringBefore('#').lowercase()
+            val webpageExts = listOf(
+                ".html", ".htm", ".xhtml", ".shtml", ".php", ".php3", ".php4",
+                ".asp", ".aspx", ".jsp", ".jspx", ".cgi", ".pl"
+            )
+            return webpageExts.none { path.endsWith(it) }
+        }
+
         fun extractorLinkToCandidate(link: ExtractorLink, providerApiName: String? = null): StreamCandidate {
             val kind = when (link.type) {
                 ExtractorLinkType.M3U8 -> StreamKind.M3U8
@@ -587,7 +602,7 @@ class PluginLoader(
                 else -> 1080
             }
             return candidates
-                .filter { it.url.isNotBlank() || it.playlistSlices.isNotEmpty() }
+                .filter { it.playlistSlices.isNotEmpty() || (it.url.isNotBlank() && isLikelyStreamUrl(it.url)) }
                 .sortedWith(
                     compareByDescending<StreamCandidate> { c ->
                         if (preferredQuality.equals("Auto", ignoreCase = true)) {

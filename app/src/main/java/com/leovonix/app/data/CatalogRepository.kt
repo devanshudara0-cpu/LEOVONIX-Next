@@ -328,14 +328,25 @@ class CatalogRepository(
         val enabledCs3 = enabledExtensions.filter { it.kind == ExtensionKind.PLUGIN_CS3 }
         val otherExtensions = enabledExtensions.filter { it.kind != ExtensionKind.PLUGIN_CS3 }
 
-        // 1. Query all enabled .cs3 MainAPI providers (and non-CS3 custom extensions) in parallel first
-        val cs3Deferred = enabledCs3
-            .sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
-            .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
-        val otherDeferred = otherExtensions.map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
-
-        val cs3Results = cs3Deferred.awaitAll().flatten()
-        val otherResults = otherDeferred.awaitAll().flatten()
+        // 1. Query all enabled .cs3 MainAPI providers (and non-CS3 custom extensions).
+        //    Run in BATCHES (not all 37 at once) — 37 parallel searches spike memory and
+        //    OOM-crash the app when every extension is enabled. 8 at a time caps peak memory
+        //    while still searching every provider.
+        val sortedCs3 = enabledCs3.sortedBy { if (isPrimarySearchExtension(it.id)) 0 else 1 }
+        val cs3Results = mutableListOf<Media>()
+        for (batch in sortedCs3.chunked(SEARCH_BATCH_SIZE)) {
+            cs3Results += batch
+                .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
+                .awaitAll()
+                .flatten()
+        }
+        val otherResults = mutableListOf<Media>()
+        for (batch in otherExtensions.chunked(SEARCH_BATCH_SIZE)) {
+            otherResults += batch
+                .map { ext -> async { searchExtensionSafe(ext, normalizedQuery) } }
+                .awaitAll()
+                .flatten()
+        }
 
         // 2. Only fall back to legacy scrapers if 0 .cs3 plugins are installed/loaded
         val loadedCs3Count = store.pluginLoader.loadedPluginCount()
@@ -1182,6 +1193,9 @@ class CatalogRepository(
         private val IMDB_ID_REGEX = Regex("""tt\d{6,10}""")
 
         private const val SEARCH_TAG = "LEOVONIX_Search"
+        // Max providers searched in parallel — caps peak memory (all-at-once OOM-crashes
+        // when every extension is enabled).
+        private const val SEARCH_BATCH_SIZE = 8
         private const val CINEMETA_TIMEOUT_MS = 6_000L
         private const val PROVIDER_SEARCH_TIMEOUT_MS = 8_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 8_000L

@@ -104,8 +104,14 @@ object FastDownloader {
                 headers.forEach { (k, v) -> b.header(k, v) }
                 client.newCall(b.build()).execute().use { resp ->
                     val body = resp.body ?: return@use
-                    body.byteStream().copyTo(f)
-                    task.bytesDownloaded.addAndGet(body.contentLength().coerceAtLeast(0))
+                    val input = body.byteStream()
+                    val buf = ByteArray(64 * 1024)
+                    var read = input.read(buf)
+                    while (read >= 0) {
+                        f.write(buf, 0, read)
+                        task.bytesDownloaded.addAndGet(read.toLong())
+                        read = input.read(buf)
+                    }
                 }
             }
         }

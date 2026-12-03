@@ -1,8 +1,6 @@
 package com.leovonix.app.data
 
-import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
 import android.os.Environment
 import java.io.File
 import java.util.Locale
@@ -32,7 +30,6 @@ data class ActiveDownload(
 object AppDownloader {
 
     fun enqueueDownload(context: Context, url: String, title: String): Long {
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val lower = url.lowercase()
         val ext = when {
             ".mkv" in lower -> ".mkv"
@@ -45,14 +42,7 @@ object AppDownloader {
 
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LEOVONIX")
         if (!dir.exists()) dir.mkdirs()
-
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(title)
-            .setDescription("LEOVONIX High-Speed Download")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LEOVONIX/$fileName")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
+        val destFile = File(dir, fileName)
 
         val streamHeaders = MediaRegistry.getStreamHeaders(url)
         val mergedHeaders = buildMap {
@@ -63,9 +53,8 @@ object AppDownloader {
                 if (cookie.isNotBlank()) put("Cookie", cookie)
             }
         }
-        mergedHeaders.forEach { (k, v) -> request.addRequestHeader(k, v) }
 
-        return dm.enqueue(request)
+        return FastDownloader.enqueue(context, url, title, destFile, mergedHeaders)
     }
 
     fun getDownloadedItems(context: Context): List<DownloadedItem> {
@@ -90,43 +79,10 @@ object AppDownloader {
         }.sortedByDescending { it.lastModified }
     }
 
-    fun getActiveDownloads(context: Context): List<ActiveDownload> {
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val query = DownloadManager.Query().setFilterByStatus(
-            DownloadManager.STATUS_RUNNING or DownloadManager.STATUS_PENDING or DownloadManager.STATUS_PAUSED
-        )
-        val list = mutableListOf<ActiveDownload>()
-        runCatching {
-            dm.query(query)?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
-                val titleIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
-                val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-
-                while (cursor.moveToNext()) {
-                    val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
-                    val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else "Downloading..."
-                    val bytes = if (bytesIdx >= 0) cursor.getLong(bytesIdx) else 0L
-                    val total = if (totalIdx >= 0) cursor.getLong(totalIdx) else 0L
-                    val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else 0
-
-                    list += ActiveDownload(
-                        id = id,
-                        title = title,
-                        bytesDownloaded = bytes,
-                        totalBytes = total,
-                        status = status
-                    )
-                }
-            }
-        }
-        return list
-    }
+    fun getActiveDownloads(context: Context): List<ActiveDownload> = FastDownloader.activeDownloads()
 
     fun cancelDownload(context: Context, id: Long) {
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        dm.remove(id)
+        FastDownloader.cancel(id)
     }
 
     fun deleteDownloadedItem(item: DownloadedItem): Boolean {

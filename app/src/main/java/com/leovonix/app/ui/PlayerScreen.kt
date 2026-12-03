@@ -251,7 +251,10 @@ fun PlayerScreen(
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setMaxVideoSize(3840, 2160)
                     .clearViewportSizeConstraints()
-                    .setForceHighestSupportedBitrate(true)
+                    // Do NOT force highest bitrate: that pins 4K and disables adaptive downscale,
+                    // so any connection dip -> endless buffering (the 4K lag). Let ExoPlayer pick
+                    // the highest SUSTAINABLE bitrate (4K when the link holds, lower when it dips).
+                    .setForceHighestSupportedBitrate(false)
                     .build()
             }
     }
@@ -560,7 +563,9 @@ fun PlayerScreen(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleLanguage == null)
             .setMaxVideoSize(maxWidth, maxHeight)
             .clearViewportSizeConstraints()
-            .setForceHighestSupportedBitrate(!prefs.dataSaver)
+            // Adaptive bitrate (never force highest) so 4K plays when the link sustains it and
+            // downscales smoothly when it dips — no 4K buffering/lag.
+            .setForceHighestSupportedBitrate(false)
             .build()
         val saved = savedPosition
         if (saved > 0L) {

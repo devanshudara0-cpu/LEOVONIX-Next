@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -245,7 +246,8 @@ fun LeoVoniXApp() {
                     prefs = prefs,
                     store = extensionStore,
                     onBack = { navController.popBackStack() },
-                    onManageExtensions = { navController.navigate(Routes.Extensions) }
+                    onManageExtensions = { navController.navigate(Routes.Extensions) },
+                    onLogs = { navController.navigate(Routes.Logs) }
                 )
             }
             composable(Routes.Extensions) {
@@ -1008,7 +1010,8 @@ private fun SettingsScreen(
     prefs: AppPreferences,
     store: ExtensionStore,
     onBack: () -> Unit,
-    onManageExtensions: () -> Unit
+    onManageExtensions: () -> Unit,
+    onLogs: () -> Unit
 ) {
     val context = LocalContext.current
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -1125,7 +1128,7 @@ private fun SettingsScreen(
                     icon = Icons.Rounded.Article,
                     title = "Logs",
                     subtitle = "View actual errors (resolve, plugin, Cloudflare)",
-                    onClick = { navController.navigate(Routes.Logs) }
+                    onClick = onLogs
                 )
             }
             item {
@@ -2819,13 +2822,13 @@ private fun LogsScreen(onBack: () -> Unit) {
                 }
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("leovonix-logs", text))
             }) {
-                Text("Copy", color = TextAccent)
+                Text("Copy", color = NeonCyan)
             }
             TextButton(onClick = {
                 LogBuffer.clear()
                 entries = LogBuffer.entries()
             }) {
-                Text("Clear", color = TextAccent)
+                Text("Clear", color = NeonCyan)
             }
         }
         if (entries.isEmpty()) {
@@ -2833,7 +2836,7 @@ private fun LogsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Text("No logs yet. Play a title to see errors here.", color = TextMuted)
+                Text("No logs yet. Play a title to see errors here.", color = TextSecondary)
             }
         } else {
             LazyColumn(
@@ -2846,7 +2849,7 @@ private fun LogsScreen(onBack: () -> Unit) {
                         "E" -> Color(0xFFEF4444)
                         "W" -> Color(0xFFF59E0B)
                         "I" -> Color(0xFF22C55E)
-                        else -> TextMuted
+                        else -> TextSecondary
                     }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Text(

@@ -42,6 +42,12 @@ object LogBuffer {
         add("W", tag, msg)
     }
 
+    fun w(tag: String, msg: String, t: Throwable?) {
+        Log.w(tag, msg, t)
+        val suffix = t?.let { " (${it.javaClass.simpleName}: ${it.message})" } ?: ""
+        add("W", tag, msg + suffix)
+    }
+
     fun e(tag: String, msg: String, t: Throwable? = null) {
         Log.e(tag, msg, t)
         val suffix = t?.let { " (${it.javaClass.simpleName}: ${it.message})" } ?: ""

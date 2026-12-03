@@ -1054,7 +1054,7 @@ class CatalogRepository(
                 return url
             }
         }
-        null
+        return null
     }
 
     private fun cacheResolved(media: Media, qualityKey: String, url: String): String {

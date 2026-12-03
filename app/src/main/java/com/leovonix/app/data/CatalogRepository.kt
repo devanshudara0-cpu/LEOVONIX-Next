@@ -1117,18 +1117,17 @@ class CatalogRepository(
         private const val CINEMETA_TIMEOUT_MS = 6_000L
         private const val PROVIDER_SEARCH_TIMEOUT_MS = 8_000L
         private const val SCRAPER_FALLBACK_TIMEOUT_MS = 8_000L
-        private const val DETAILS_TIMEOUT_MS = 12_000L
+        private const val DETAILS_TIMEOUT_MS = 15_000L
         // A provider's loadLinks often does a page fetch (up to the 15s OkHttp
-        // callTimeout) plus an embed resolve. 10s guaranteed a false timeout on
-        // any slow-but-live site, so give a single provider a full call budget.
-        private const val PRIMARY_RESOLVE_TIMEOUT_MS = 15_000L
+        // callTimeout) plus an embed resolve (another 15s). 15s killed slow-but-live
+        // sites (e.g. VegaMovies) mid-resolve, so allow a full 2-call budget (30s).
+        private const val PRIMARY_RESOLVE_TIMEOUT_MS = 30_000L
 
         // Outer safety nets: individual stages below this are already time-capped, but a hung
         // plugin call that slips past one of those caps must still not spin the loader forever.
-        // Kept short so a dead/Cloudflare-blocked provider fails fast and the UI shows results
-        // (or the empty/error state) instead of an endless "Searching…/Resolving…" spinner.
+        // 45s lets a slow live provider finish while still bounding dead ones.
         private const val SEARCH_OVERALL_TIMEOUT_MS = 20_000L
-        private const val RESOLVE_OVERALL_TIMEOUT_MS = 30_000L
+        private const val RESOLVE_OVERALL_TIMEOUT_MS = 45_000L
 
         /**
          * Turns a scraped release title into a clean search query, e.g.

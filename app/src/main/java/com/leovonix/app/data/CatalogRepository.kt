@@ -868,6 +868,16 @@ class CatalogRepository(
             }
         }
 
+        // Step 4: Universal IMDB embed resolver — for the ~67 extensions without a dedicated
+        // scraper (everything not in directResolverIds and not cinemeta). Only runs when the
+        // steps above found nothing, so successful resolves are never slowed down.
+        if (providerId !in directResolverIds && providerId != "cinemeta" && aggregated.isEmpty()) {
+            resolveUniversal(media)?.let { url ->
+                aggregated += StreamCandidate(url = url, name = "Universal", source = media.source, kind = inferKind(url))
+                providersUsed += "${media.source} (universal)"
+            }
+        }
+
         if (aggregated.isEmpty()) {
             Log.w("LEOVONIX_Resolve", "No stream found for '${media.title}' (${media.year}) on any source. Errors: $priorErrors")
             return ResolvedStreams(candidates = emptyList(), errors = priorErrors)
@@ -987,6 +997,64 @@ class CatalogRepository(
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * Universal IMDB-based embed resolver for the ~67 extensions that have no dedicated
+     * scraper. It resolves the title's IMDB id (reusing providerItemId when present, else
+     * a Cinemeta title search), then walks a chain of public embed hosts (vidsrc.to,
+     * vidsrc.cc, multiembed.mov). For each host it extracts a direct .m3u8/.mp4 URL or
+     * follows one nested iframe; every attempt is time-boxed (12s) so a dead host never
+     * blocks the chain. Provider-agnostic — identical for every extension id.
+     */
+    private suspend fun resolveUniversal(media: Media): String? {
+        val imdbId = media.providerItemId?.let { IMDB_ID_REGEX.find(it)?.value }
+            ?: runCatching {
+                val clean = cleanSearchTitle(media.title)
+                val found = if (media.isSeries) {
+                    cinemetaProvider.searchSeries(clean).firstOrNull { !it.providerItemId.isNullOrBlank() }
+                } else {
+                    cinemetaProvider.searchMovies(clean).firstOrNull { !it.providerItemId.isNullOrBlank() }
+                }
+                found?.providerItemId?.let { IMDB_ID_REGEX.find(it)?.value }
+            }.getOrNull()
+        if (imdbId.isNullOrBlank()) return null
+
+        val season = media.seasonNumber ?: 1
+        val episode = media.episodeNumber ?: 1
+        val embeds = if (media.isSeries) {
+            listOf(
+                "https://vidsrc.to/embed/tv/$imdbId/$season/$episode",
+                "https://vidsrc.cc/v2/embed/tv/$imdbId/$season/$episode",
+                "https://multiembed.mov/?video_id=$imdbId&s=$season&e=$episode"
+            )
+        } else {
+            listOf(
+                "https://vidsrc.to/embed/movie/$imdbId",
+                "https://vidsrc.cc/v2/embed/movie/$imdbId",
+                "https://multiembed.mov/?video_id=$imdbId"
+            )
+        }
+
+        val streamRegex = Regex("""https?://[^"'\s<>]+\.(?:m3u8|mp4)[^"'\s<>]*""")
+        val iframeRegex = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+        for (embed in embeds) {
+            val url = withTimeoutOrNull(12_000L) {
+                runCatching {
+                    val html = Network.getText(embed, mapOf("Referer" to embed))
+                    streamRegex.find(html)?.value?.let { return@runCatching it }
+                    val iframe = iframeRegex.find(html)?.groupValues?.get(1) ?: return@runCatching null
+                    val iframeHtml = Network.getText(iframe, mapOf("Referer" to embed))
+                    streamRegex.find(iframeHtml)?.value
+                }.getOrNull()
+            } ?: continue
+            if (!url.isNullOrBlank()) {
+                Log.i("LEOVONIX_Resolve", "Universal resolver: '${media.title}' -> $url")
+                return url
+            }
+        }
+        null
     }
 
     private fun cacheResolved(media: Media, qualityKey: String, url: String): String {

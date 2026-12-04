@@ -238,8 +238,6 @@ fun PlayerScreen(
             .setBufferDurationsMs(2_000, 50_000, 1_000, 2_000)
             .setTargetBufferBytes(64 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
-            // Parallel HLS/DASH segment fetch (default 1 = slow on high-bitrate 4K).
-            .setMaxParallelism(4)
             .setBackBuffer(10_000, false)
             .build()
     }

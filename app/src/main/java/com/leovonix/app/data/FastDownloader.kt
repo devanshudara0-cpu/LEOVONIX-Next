@@ -88,7 +88,13 @@ object FastDownloader {
             if (length <= MIN_SPLIT) {
                 downloadSingle(task, length, headers)
             } else {
-                downloadMulti(task, length, headers)
+                val ok = runCatching { downloadMulti(task, length, headers) }.isSuccess &&
+                    task.status != STATUS_FAILED
+                if (!ok) {
+                    // Server ignored Range (no 206) or a segment failed -> reliable single stream.
+                    task.bytesDownloaded.set(0)
+                    downloadSingle(task, length, headers)
+                }
             }
         }
         task.status = STATUS_COMPLETE
@@ -134,6 +140,11 @@ object FastDownloader {
         // Only VOD segments (stop at #EXT-X-ENDLIST); ignore live playlists that never end.
         val segmentLines = Regex("""(?m)^([^#\s][^\s]*)""").findAll(media)
             .map { resolveUrl(playlistUrl, it.groupValues[1]) }.toList()
+        LogBuffer.i("LEOVONIX_Download", "HLS '${task.title}': variant h=${variants.firstOrNull { it.third == variant }?.first ?: 0} segments=${segmentLines.size}")
+        if (segmentLines.isEmpty()) {
+            task.status = STATUS_FAILED
+            return
+        }
         val out = RandomAccessFile(task.file, "rw")
         out.use { f ->
             f.setLength(0)
@@ -184,11 +195,12 @@ object FastDownloader {
             out.use { f ->
                 f.setLength(0)
                 val buf = ByteArray(64 * 1024)
-                var read = body.byteStream().read(buf)
+                val input = body.byteStream()
+                var read = input.read(buf)
                 while (read >= 0) {
                     f.write(buf, 0, read)
                     task.bytesDownloaded.addAndGet(read.toLong())
-                    read = body.byteStream().read(buf)
+                    read = input.read(buf)
                 }
             }
         }
@@ -206,17 +218,18 @@ object FastDownloader {
                     .header("Range", "bytes=$start-$end")
                 headers.forEach { (k, v) -> b.header(k, v) }
                 client.newCall(b.build()).execute().use { resp ->
-                    if (!resp.isSuccessful) { task.status = STATUS_FAILED; return@use }
+                    if (resp.code != 206) { task.status = STATUS_FAILED; return@use }
                     val body = resp.body ?: return@use
                     val raf = RandomAccessFile(task.file, "rw")
                     raf.use { f ->
                         f.seek(start)
                         val buf = ByteArray(64 * 1024)
-                        var read = body.byteStream().read(buf)
+                        val input = body.byteStream()
+                        var read = input.read(buf)
                         while (read >= 0) {
                             f.write(buf, 0, read)
                             task.bytesDownloaded.addAndGet(read.toLong())
-                            read = body.byteStream().read(buf)
+                            read = input.read(buf)
                         }
                     }
                 }

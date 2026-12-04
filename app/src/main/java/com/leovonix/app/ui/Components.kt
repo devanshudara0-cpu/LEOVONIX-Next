@@ -256,7 +256,6 @@ fun PosterCard(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/400/600" })
                     .size(360, 540)
-                    .crossfade(false)
                     .build(),
                 contentDescription = media.title,
                 contentScale = ContentScale.Crop,
@@ -366,7 +365,6 @@ fun ContinueCard(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(media.backdropUrl.ifBlank { media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/600/350" } })
                 .size(640, 360)
-                .crossfade(false)
                 .build(),
             contentDescription = media.title,
             contentScale = ContentScale.Crop,

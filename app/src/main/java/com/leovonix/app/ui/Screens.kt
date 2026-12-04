@@ -1774,6 +1774,22 @@ private fun ExtensionsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                extensions.forEach { if (!it.enabled) store.toggle(it.id) }
+                            }
+                        ) { Text("Enable all", color = NeonCyan) }
+                        TextButton(
+                            onClick = {
+                                extensions.forEach { if (it.enabled) store.toggle(it.id) }
+                            }
+                        ) { Text("Disable all", color = NeonCyan) }
+                    }
                 }
             }
             item {

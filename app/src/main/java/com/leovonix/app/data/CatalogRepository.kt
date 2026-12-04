@@ -522,6 +522,7 @@ class CatalogRepository(
     /** Load full details & seasons via Leo .cs3 `load()` first, falling back to Cinemeta/LeoScrapers. */
     suspend fun loadEpisodes(media: Media): List<Season> {
         if (media.seasons.isNotEmpty()) return media.seasons
+        episodeCache[media.id]?.let { return it }
 
         val providerId = media.providerId?.takeIf { it.isNotBlank() }
         val extension = if (providerId != null) store.extensionById(providerId) else null
@@ -541,6 +542,7 @@ class CatalogRepository(
                 }
                 if (details != null && details.seasons.isNotEmpty()) {
                     MediaRegistry.updateSeasons(media.id, details.seasons)
+                    episodeCache[media.id] = details.seasons
                     return details.seasons
                 }
             }
@@ -550,11 +552,14 @@ class CatalogRepository(
             val seasons = runCatching { cinemetaProvider.getSeriesSeasons(media.providerItemId) }.getOrDefault(emptyList())
             if (seasons.isNotEmpty()) {
                 MediaRegistry.updateSeasons(media.id, seasons)
+                episodeCache[media.id] = seasons
                 return seasons
             }
         }
 
-        return fallbackScraperEpisodes(media)
+        val result = fallbackScraperEpisodes(media)
+        episodeCache[media.id] = result
+        return result
     }
 
     suspend fun loadRichDetails(media: Media): PluginLoader.PluginLoadedDetails? {
@@ -1217,6 +1222,9 @@ class CatalogRepository(
         // doesn't re-run all 37 providers (that re-search was the back-button lag).
         private val searchCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Media>>>()
         private const val SEARCH_CACHE_TTL_MS = 5 * 60_000L
+        // Cache loaded episodes/seasons per media id — so returning to a detail page
+        // (back from player) restores instantly instead of re-showing the spinner.
+        private val episodeCache = java.util.concurrent.ConcurrentHashMap<String, List<Season>>()
         // Max providers searched in parallel — caps peak memory (all-at-once OOM-crashes
         // when every extension is enabled).
         private const val SEARCH_BATCH_SIZE = 8

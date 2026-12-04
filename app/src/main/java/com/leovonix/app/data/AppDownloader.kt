@@ -29,7 +29,7 @@ data class ActiveDownload(
 
 object AppDownloader {
 
-    fun enqueueDownload(context: Context, url: String, title: String): Long {
+    fun enqueueDownload(context: Context, url: String, title: String, quality: String = "1080p"): Long {
         val lower = url.lowercase()
         val ext = when {
             ".mkv" in lower -> ".mkv"
@@ -54,7 +54,7 @@ object AppDownloader {
             }
         }
 
-        return FastDownloader.enqueue(context, url, title, destFile, mergedHeaders)
+        return FastDownloader.enqueue(context, url, title, destFile, mergedHeaders, quality)
     }
 
     fun getDownloadedItems(context: Context): List<DownloadedItem> {

@@ -59,7 +59,7 @@ object FastDownloader {
         .followSslRedirects(true)
         .build()
 
-    fun enqueue(context: Context, url: String, title: String, destFile: File, headers: Map<String, String> = emptyMap()): Long {
+    fun enqueue(context: Context, url: String, title: String, destFile: File, headers: Map<String, String> = emptyMap(), quality: String = "1080p"): Long {
         val id = (System.currentTimeMillis() and 0x7FFFFFFF) or (url.hashCode().toLong() shl 8).and(0x7FFFFFFF)
         val task = Task(id = id, title = title, url = url, file = destFile)
         tasks[id] = task
@@ -69,7 +69,7 @@ object FastDownloader {
             }
             running.incrementAndGet()
             try {
-                runCatching { download(task, headers) }.onFailure {
+                runCatching { download(task, headers, quality) }.onFailure {
                     task.status = STATUS_FAILED
                 }
             } finally {
@@ -79,9 +79,9 @@ object FastDownloader {
         return id
     }
 
-    private suspend fun download(task: Task, headers: Map<String, String>) = withContext(Dispatchers.IO) {
+    private suspend fun download(task: Task, headers: Map<String, String>, quality: String) = withContext(Dispatchers.IO) {
         if (task.url.contains(".m3u8", true)) {
-            downloadHLS(task, headers)
+            downloadHLS(task, headers, quality)
         } else {
             val length = probeLength(task.url, headers)
             if (length <= MIN_SPLIT) {
@@ -106,19 +106,31 @@ object FastDownloader {
         return java.net.URI(base).resolve(rel).toString()
     }
 
-    private suspend fun downloadHLS(task: Task, headers: Map<String, String>) {
+    private suspend fun downloadHLS(task: Task, headers: Map<String, String>, quality: String) {
         val raw = getText(task.url, headers)
-        // Master playlist -> pick first variant stream.
-        val variant = Regex("""#EXT-X-STREAM-INF:[^\n]*\n([^\n]+)""").find(raw)?.groupValues?.get(1)
-        val playlistUrl = if (variant != null) resolveUrl(task.url, variant) else task.url
+        // Master playlist -> pick the variant whose RESOLUTION height matches the target quality
+        // (so 480p doesn't silently download the 1080p/4K variant = 1 GB for a 250 MB episode).
+        val targetH = when (quality.lowercase()) {
+            "4k", "2160p" -> 2160
+            "720p" -> 720
+            "480p" -> 480
+            else -> 1080
+        }
+        val variants = Regex("""#EXT-X-STREAM-INF:([^\n]*)\n([^\n]+)""").findAll(raw).map {
+            val attrs = it.groupValues[1]
+            val h = Regex("""RESOLUTION=\d+x(\d+)""").find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            h to resolveUrl(task.url, it.groupValues[2])
+        }.toList()
+        val variant = variants.minByOrNull { kotlin.math.abs(it.first - targetH) }?.second
+        val playlistUrl = variant ?: task.url
         val media = if (variant != null) getText(playlistUrl, headers) else raw
-        // Segment lines are non-comment, non-empty lines.
-        val segments = Regex("""(?m)^([^#\s][^\s]*)""").findAll(media)
+        // Only VOD segments (stop at #EXT-X-ENDLIST); ignore live playlists that never end.
+        val segmentLines = Regex("""(?m)^([^#\s][^\s]*)""").findAll(media)
             .map { resolveUrl(playlistUrl, it.groupValues[1]) }.toList()
         val out = RandomAccessFile(task.file, "rw")
         out.use { f ->
             f.setLength(0)
-            for (seg in segments) {
+            for (seg in segmentLines) {
                 val b = Request.Builder().url(seg)
                 headers.forEach { (k, v) -> b.header(k, v) }
                 client.newCall(b.build()).execute().use { resp ->

@@ -2742,7 +2742,7 @@ private fun DetailScreen(
                             dlMedia.videoUrl
                         else catalog.resolveDownloadUrl(dlMedia, preferredQuality = q)
                         if (!streamUrl.isNullOrBlank()) {
-                            AppDownloader.enqueueDownload(context, streamUrl, "${dlMedia.title} [$q]")
+                            AppDownloader.enqueueDownload(context, streamUrl, "${dlMedia.title} [$q]", q)
                             Toast.makeText(context, "Download started! Check Downloads tab", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(context, "Could not resolve stream for $q", Toast.LENGTH_SHORT).show()

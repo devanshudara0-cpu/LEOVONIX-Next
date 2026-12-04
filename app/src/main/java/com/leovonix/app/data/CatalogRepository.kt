@@ -522,7 +522,7 @@ class CatalogRepository(
     /** Load full details & seasons via Leo .cs3 `load()` first, falling back to Cinemeta/LeoScrapers. */
     suspend fun loadEpisodes(media: Media): List<Season> {
         if (media.seasons.isNotEmpty()) return media.seasons
-        episodeCache[media.id]?.let { return it }
+        episodeCache[media.id]?.takeIf { it.isNotEmpty() }?.let { return it }
 
         val providerId = media.providerId?.takeIf { it.isNotBlank() }
         val extension = if (providerId != null) store.extensionById(providerId) else null
@@ -558,7 +558,7 @@ class CatalogRepository(
         }
 
         val result = fallbackScraperEpisodes(media)
-        episodeCache[media.id] = result
+        if (result.isNotEmpty()) episodeCache[media.id] = result
         return result
     }
 

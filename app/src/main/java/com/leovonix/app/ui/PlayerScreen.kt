@@ -222,7 +222,9 @@ fun PlayerScreen(
 
     val renderersFactory = remember {
         NextRenderersFactory(context).apply {
-            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            // ON (not PREFER): use hardware decoder first, FFmpeg extension only as fallback.
+            // PREFER forced software 4K decode -> 10-15 FPS (Cloudstream uses hardware = smooth).
+            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             setEnableDecoderFallback(true)
         }
     }

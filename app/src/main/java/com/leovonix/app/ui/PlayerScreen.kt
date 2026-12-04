@@ -228,15 +228,12 @@ fun PlayerScreen(
     }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            // 30 s min buffer + size-prioritize made playback wait ~30 s (or 96 MB) before
-            // starting -> constant lag even on fast 5G / YouTube. Use a small time buffer so
-            // playback starts in ~2 s and stays ahead of slow CDNs.
-            .setBufferDurationsMs(2_000, 60_000, 1_000, 2_000)
-            // 4K bitrates make a time-only buffer (60 s) huge; cap by size so it cannot exhaust the heap.
-            .setTargetBufferBytes(96 * 1024 * 1024)
-            // Prioritize time over size: start playing once the time buffer is reached, don't
-            // wait to fill 96 MB (that wait was the lag).
-            .setPrioritizeTimeOverSizeThresholds(true)
+            // 50 s max buffer + 64 MB byte cap: enough to stay ahead of slow CDNs without
+            // allocating 400-800 MB on 4K (which caused GC pauses / 10-15 FPS).
+            .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
+            .setTargetBufferBytes(64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(10_000, false)
             .build()
     }
     val exoPlayer = remember(media.id) {
@@ -399,7 +396,18 @@ fun PlayerScreen(
         positionRetryCount = 0
 
         val result = runCatching {
-            catalog.resolveStreams(media, preferredQuality = quality)
+            if (media.providerId == "local" || media.videoUrl.startsWith("file://") || media.videoUrl.startsWith("/")) {
+                // Local downloaded file — never re-resolve via network.
+                val localUrl = if (media.videoUrl.startsWith("/"))
+                    android.net.Uri.fromFile(java.io.File(media.videoUrl)).toString() else media.videoUrl
+                ResolvedStreams(
+                    candidates = listOf(
+                        StreamCandidate(url = localUrl, name = "Local", source = media.source, kind = StreamKind.VIDEO)
+                    )
+                )
+            } else {
+                catalog.resolveStreams(media, preferredQuality = quality)
+            }
         }.getOrElse { err ->
             ResolvedStreams(errors = listOf(err.message ?: "Resolution failed"))
         }
@@ -458,7 +466,10 @@ fun PlayerScreen(
         val okHttpFactory = OkHttpDataSource.Factory(Network.playerOkHttpClient(videoInterceptor))
             .setUserAgent(headers["User-Agent"] ?: Network.USER_AGENT)
             .setDefaultRequestProperties(headers)
-        val defaultMediaFactory = DefaultMediaSourceFactory(okHttpFactory)
+        // DefaultDataSource supports file://, content://, asset:// and http(s):// (offline downloads).
+        val defaultMediaFactory = DefaultMediaSourceFactory(
+            androidx.media3.datasource.DefaultDataSource.Factory(context, okHttpFactory)
+        )
 
         val videoSource: MediaSource = when {
             candidate.playlistSlices.isNotEmpty() -> {
@@ -645,8 +656,8 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
-                view.setPlayer(exoPlayer)
-                view.resizeMode = fitMode
+                if (view.player !== exoPlayer) view.setPlayer(exoPlayer)
+                if (view.resizeMode != fitMode) view.resizeMode = fitMode
             },
             modifier = Modifier.fillMaxSize()
         )

@@ -126,6 +126,7 @@ class AppPreferences(context: Context) {
         val array = JSONArray()
         current.forEach { array.put(mediaToJson(it)) }
         prefs.edit().putString(KEY_CACHED_MEDIA, array.toString()).apply()
+        memoryCachedMedia = current
     }
 
     fun uncacheMedia(id: String) {
@@ -133,11 +134,15 @@ class AppPreferences(context: Context) {
         val array = JSONArray()
         current.forEach { array.put(mediaToJson(it)) }
         prefs.edit().putString(KEY_CACHED_MEDIA, array.toString()).apply()
+        memoryCachedMedia = current
     }
 
+    private var memoryCachedMedia: List<Media>? = null
+
     fun cachedMedia(): List<Media> {
+        memoryCachedMedia?.let { return it }
         val raw = prefs.getString(KEY_CACHED_MEDIA, null) ?: return emptyList()
-        return runCatching {
+        val result = runCatching {
             val array = JSONArray(raw)
             buildList {
                 for (index in 0 until array.length()) {
@@ -146,6 +151,8 @@ class AppPreferences(context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+        memoryCachedMedia = result
+        return result
     }
 
     fun saveProgress(id: String, positionMs: Long, durationMs: Long) {

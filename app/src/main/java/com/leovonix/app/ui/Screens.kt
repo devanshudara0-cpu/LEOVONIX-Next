@@ -964,7 +964,7 @@ private fun DownloadsScreen(
                                         synopsis = "Locally downloaded video file.",
                                         posterUrl = "",
                                         backdropUrl = "",
-                                        videoUrl = item.file.absolutePath,
+                                        videoUrl = android.net.Uri.fromFile(item.file).toString(),
                                         source = "Downloads",
                                         providerId = "local",
                                         providerItemId = item.file.absolutePath
@@ -2518,7 +2518,24 @@ private fun DetailScreen(
                         GhostButton(
                             text = "Download",
                             onClick = {
-                                downloadTarget = media
+                                val target = if (isSeriesItem && seasons.isNotEmpty()) {
+                                    val currentSeason = seasons.firstOrNull { it.seasonNumber == selectedSeasonNum } ?: seasons.first()
+                                    val firstEp = currentSeason.episodes.firstOrNull()
+                                    if (firstEp != null) {
+                                        val epMedia = media.copy(
+                                            id = "${media.id}_s${firstEp.seasonNumber}e${firstEp.episodeNumber}",
+                                            title = "${media.title} - S${firstEp.seasonNumber} E${firstEp.episodeNumber}: ${firstEp.title}",
+                                            videoUrl = firstEp.videoUrl,
+                                            providerItemId = firstEp.data.ifBlank { media.providerItemId },
+                                            episodeNumber = firstEp.episodeNumber,
+                                            seasonNumber = firstEp.seasonNumber,
+                                            seriesId = media.id
+                                        )
+                                        MediaRegistry.register(epMedia)
+                                        epMedia
+                                    } else media
+                                } else media
+                                downloadTarget = target
                                 showDownloadDialog = true
                             },
                             icon = Icons.Rounded.Download

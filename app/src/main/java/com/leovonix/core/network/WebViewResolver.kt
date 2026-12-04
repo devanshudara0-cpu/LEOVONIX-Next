@@ -40,8 +40,11 @@ class WebViewResolver(
 
     companion object {
         var webViewUserAgent: String? = null
-        const val DEFAULT_TIMEOUT = 60_000L
+        const val DEFAULT_TIMEOUT = 8_000L
         private const val TAG = "WebViewResolver"
+        // Serialize WebView creation — 28 plugins hitting Cloudflare at once must not spawn
+        // 10-15 invisible WebViews on the main thread (that froze search).
+        private val webViewMutex = kotlinx.coroutines.sync.Mutex()
 
         @JvmName("getWebViewUserAgent1")
         fun getWebViewUserAgent(): String? {
@@ -93,6 +96,19 @@ class WebViewResolver(
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun resolveUsingWebView(
+        request: Request,
+        requestCallBack: (Request) -> Boolean = { false }
+    ): Pair<Request?, List<Request>> {
+        // Serialize: at most 1 WebView at a time, 8s cap (was 60s, spawned many WebViews).
+        return webViewMutex.withLock {
+            kotlinx.coroutines.withTimeoutOrNull(DEFAULT_TIMEOUT) {
+                resolveUsingWebViewLocked(request, requestCallBack)
+            } ?: (null to emptyList())
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun resolveUsingWebViewLocked(
         request: Request,
         requestCallBack: (Request) -> Boolean = { false }
     ): Pair<Request?, List<Request>> {

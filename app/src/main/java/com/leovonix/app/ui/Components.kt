@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.leovonix.app.data.Media
 
 val AppPadding = 20.dp
@@ -251,7 +253,11 @@ fun PosterCard(
                 .clickable(onClick = onClick)
         ) {
             AsyncImage(
-                model = media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/400/600" },
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/400/600" })
+                    .size(360, 540)
+                    .crossfade(false)
+                    .build(),
                 contentDescription = media.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
@@ -357,7 +363,11 @@ fun ContinueCard(
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = media.backdropUrl.ifBlank { media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/600/350" } },
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(media.backdropUrl.ifBlank { media.posterUrl.ifBlank { "https://picsum.photos/seed/${media.id.hashCode()}/600/350" } })
+                .size(640, 360)
+                .crossfade(false)
+                .build(),
             contentDescription = media.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize()

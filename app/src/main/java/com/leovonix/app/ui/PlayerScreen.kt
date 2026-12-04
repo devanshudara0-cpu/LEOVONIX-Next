@@ -300,6 +300,16 @@ fun PlayerScreen(
         exoPlayer.playWhenReady = true
     }
 
+    // Sleep timer: auto-stop after N minutes.
+    LaunchedEffect(prefs.sleepTimerMinutes) {
+        val minutes = prefs.sleepTimerMinutes
+        if (minutes > 0) {
+            kotlinx.coroutines.delay(minutes * 60_000L)
+            runCatching { exoPlayer.pause() }
+            android.widget.Toast.makeText(context, "Sleep timer — playback paused", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
     var dragStartX by remember { mutableFloatStateOf(0f) }

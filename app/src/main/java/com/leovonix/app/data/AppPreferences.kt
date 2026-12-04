@@ -42,6 +42,9 @@ class AppPreferences(context: Context) {
     var concurrentConnections by mutableStateOf(prefs.getInt(KEY_CONN_CONN, 6))
         private set
 
+    var sleepTimerMinutes by mutableStateOf(prefs.getInt(KEY_SLEEP_TIMER, 0))
+        private set
+
     init {
         Network.bypassCloudflareEnabled = bypassCloudflare
         Network.hideDeadResults = hideDeadResults
@@ -106,6 +109,11 @@ class AppPreferences(context: Context) {
         concurrentConnections = value.coerceIn(1, 10)
         prefs.edit().putInt(KEY_CONN_CONN, concurrentConnections).apply()
         FastDownloader.updateConfig(parallelDownloads, concurrentConnections)
+    }
+
+    fun updateSleepTimer(minutes: Int) {
+        sleepTimerMinutes = minutes.coerceIn(0, 180)
+        prefs.edit().putInt(KEY_SLEEP_TIMER, sleepTimerMinutes).apply()
     }
 
     fun toggleWatchlist(id: String) {
@@ -288,6 +296,7 @@ class AppPreferences(context: Context) {
         const val KEY_HIDE_DEAD = "hide_dead_results"
         const val KEY_PARALLEL_DL = "parallel_downloads"
         const val KEY_CONN_CONN = "concurrent_connections"
+        const val KEY_SLEEP_TIMER = "sleep_timer"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
         const val KEY_WATCH_HISTORY = "watch_history"

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.ArrowForward
@@ -140,6 +142,20 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+private val ALL_LANGUAGES: List<Pair<String, String>> = listOf(
+    "en" to "English", "hi" to "हिंदी", "ta" to "தமிழ்", "te" to "తెలుగు",
+    "ml" to "മലയാളം", "kn" to "ಕನ್ನಡ", "bn" to "বাংলা", "mr" to "मराठी",
+    "gu" to "ગુજરાતી", "pa" to "ਪੰਜਾਬੀ", "ur" to "اردو", "or" to "ଓଡ଼ିଆ",
+    "as" to "অসমীয়া", "ne" to "नेपाली", "si" to "සිංහල", "es" to "Español",
+    "fr" to "Français", "de" to "Deutsch", "it" to "Italiano", "pt" to "Português",
+    "ru" to "Русский", "ja" to "日本語", "ko" to "한국어", "zh" to "中文",
+    "ar" to "العربية", "tr" to "Türkçe", "id" to "Bahasa Indonesia", "ms" to "Bahasa Melayu",
+    "th" to "ไทย", "vi" to "Tiếng Việt", "fil" to "Filipino", "fa" to "فارسی",
+    "he" to "עברית", "el" to "Ελληνικά", "nl" to "Nederlands", "pl" to "Polski",
+    "uk" to "Українська", "ro" to "Română", "hu" to "Magyar", "cs" to "Čeština",
+    "sv" to "Svenska", "da" to "Dansk", "fi" to "Suomi", "no" to "Norsk"
+)
 
 object Routes {
     const val Home = "home"
@@ -439,6 +455,18 @@ private fun SearchScreen(
     var remoteResults by remember { mutableStateOf<List<Media>>(emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
     var streamComplete by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val text = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!text.isNullOrBlank()) query = text
+        }
+    }
     val filters = remember {
         listOf("All", "Movies", "Web Series", "Anime", "4K Movies", "Bollywood & Hindi", "Global")
     }
@@ -571,6 +599,22 @@ private fun SearchScreen(
                     unfocusedTextColor = TextPrimary
                 )
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(onClick = {
+                    val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                    }
+                    voiceLauncher.launch(intent)
+                }) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = NeonCyan)
+                }
+            }
             Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = AppPadding),
@@ -1131,6 +1175,19 @@ private fun SettingsScreen(
                 )
             }
             item {
+                SettingsRow(
+                    icon = Icons.Rounded.Bedtime,
+                    title = "Sleep timer",
+                    subtitle = if (prefs.sleepTimerMinutes == 0) "Off" else "${prefs.sleepTimerMinutes} min",
+                    onClick = {
+                        val next = when (prefs.sleepTimerMinutes) {
+                            0 -> 15; 15 -> 30; 30 -> 45; 45 -> 60; 60 -> 90; 90 -> 120; else -> 0
+                        }
+                        prefs.updateSleepTimer(next)
+                    }
+                )
+            }
+            item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("Extensions")
             }
@@ -1222,11 +1279,7 @@ private fun SettingsScreen(
     if (showAudioDialog) {
         LanguageDialog(
             title = "Audio language",
-            options = listOf(
-                "original" to "Original",
-                "en" to "English",
-                "hi" to "हिंदी"
-            ),
+            options = listOf("original" to "Original") + ALL_LANGUAGES,
             selected = prefs.audioLanguage,
             onSelect = prefs::updateAudioLanguage,
             onDismiss = { showAudioDialog = false }
@@ -1235,11 +1288,7 @@ private fun SettingsScreen(
     if (showSubtitleDialog) {
         LanguageDialog(
             title = "Subtitles",
-            options = listOf(
-                "off" to "Off",
-                "en" to "English",
-                "hi" to "हिंदी"
-            ),
+            options = listOf("off" to "Off") + ALL_LANGUAGES,
             selected = prefs.subtitleLanguage,
             onSelect = prefs::updateSubtitleLanguage,
             onDismiss = { showSubtitleDialog = false }

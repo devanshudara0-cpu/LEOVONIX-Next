@@ -190,19 +190,30 @@ internal object ScraperUtils {
         preferredQuality: String
     ): List<String> {
         if (linksWithSnippets.isEmpty()) return emptyList()
-        val normalizedPref = when {
-            preferredQuality.contains("4k", true) || preferredQuality.contains("2160", true) -> "4K"
-            preferredQuality.contains("1080", true) -> "1080p"
-            preferredQuality.contains("720", true) -> "720p"
-            preferredQuality.contains("480", true) -> "480p"
-            else -> "1080p"
+        val targetH = when {
+            preferredQuality.contains("4k", true) || preferredQuality.contains("2160", true) -> 2160
+            preferredQuality.contains("1080", true) -> 1080
+            preferredQuality.contains("720", true) -> 720
+            preferredQuality.contains("480", true) -> 480
+            else -> 1080
         }
-        val priorityOrder = listOf(normalizedPref, "1080p", "720p", "480p", "4K")
+        fun heightOf(snippet: String): Int {
+            Regex("""(2160|1080|720|480)\s*p?""", RegexOption.IGNORE_CASE).find(snippet)
+                ?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+            if (snippet.contains("4k", true)) return 2160
+            return 0
+        }
+        // Exact match first, then closest BELOW/equal (never silently the heaviest), then above.
         return linksWithSnippets
             .distinctBy { it.second }
-            .sortedBy { (q, _) ->
-                val idx = priorityOrder.indexOfFirst { it.equals(q, ignoreCase = true) }
-                if (idx >= 0) idx else priorityOrder.size
+            .sortedBy { (_, snippet) ->
+                val h = heightOf(snippet)
+                when {
+                    h == targetH -> 0
+                    h in 1..targetH -> 1 + (targetH - h)
+                    h > targetH -> 1000 + (h - targetH)
+                    else -> 2000
+                }
             }
             .map { it.second }
     }

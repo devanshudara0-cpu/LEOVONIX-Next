@@ -228,11 +228,11 @@ fun PlayerScreen(
     }
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            // 50 s max buffer + 64 MB byte cap: enough to stay ahead of slow CDNs without
-            // allocating 400-800 MB on 4K (which caused GC pauses / 10-15 FPS).
-            .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
+            // 2 s min buffer -> starts in ~2-3 s (Cloudstream-like). 50 s max + 64 MB cap
+            // keeps 4K from exhausting the heap without delaying playback start.
+            .setBufferDurationsMs(2_000, 50_000, 1_000, 2_000)
             .setTargetBufferBytes(64 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(10_000, false)
             .build()
     }

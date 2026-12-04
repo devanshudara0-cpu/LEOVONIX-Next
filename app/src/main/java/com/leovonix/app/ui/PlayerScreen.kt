@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
@@ -967,6 +970,54 @@ fun PlayerScreen(
                             Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Sources", style = MaterialTheme.typography.labelLarge)
+                        }
+                        // Skip intro (seek +10s)
+                        TextButton(
+                            onClick = {
+                                val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
+                                exoPlayer.seekTo(newPos)
+                                doubleTapFeedback = "⏭ +10s"
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.FastForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Skip", style = MaterialTheme.typography.labelLarge)
+                        }
+                        // Picture-in-Picture (Android 8+)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        activity?.enterPictureInPictureMode(
+                                            android.app.PictureInPictureParams.Builder().build()
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("PiP", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        // Share
+                        TextButton(
+                            onClick = {
+                                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_TEXT, "${media.title} - LEOVONIX")
+                                }
+                                context.startActivity(android.content.Intent.createChooser(send, "Share"))
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     val availableSubs = buildList {

@@ -373,8 +373,11 @@ class CatalogRepository(
 
         // 3. Emergency Cinemeta fallback ONLY when providers return 0 results
         val rawProviderResults = cs3Results + otherResults + legacyFallbackResults
-        val providerResults = if (Network.hideDeadResults && Network.deadProviders.isNotEmpty()) {
-            rawProviderResults.filterNot { m -> m.providerId != null && Network.deadProviders.contains(m.providerId) }
+        val providerResults = if (Network.hideDeadResults) {
+            val filtered = rawProviderResults.filterNot { m ->
+                m.providerId != null && Network.deadProviders.contains(m.providerId)
+            }
+            probeResults(filtered)
         } else {
             rawProviderResults
         }
@@ -737,6 +740,29 @@ class CatalogRepository(
 
     suspend fun resolve(media: Media, preferredQuality: String = "1080p"): String? {
         return resolveStreams(media, preferredQuality).candidates.firstOrNull()?.url
+    }
+
+    /**
+     * Probe search results: quickly test each result's stream (6s) and keep only
+     * results that actually resolve. Filters out dead providers (e.g. a movie that
+     * only plays on VegaMovies but also shows an HDHub4u result that times out).
+     */
+    private suspend fun probeResults(results: List<Media>): List<Media> {
+        if (results.isEmpty()) return results
+        val top = results.take(8)
+        val probed = coroutineScope {
+            top.map { media ->
+                async {
+                    val ok = withTimeoutOrNull(6_000L) {
+                        runCatching { resolveStreams(media, "1080p") }
+                            .getOrNull()?.candidates?.isNotEmpty() == true
+                    } ?: false
+                    if (ok) media else null
+                }
+            }.awaitAll().filterNotNull()
+        }
+        // Keep probed-working results first, then the unprobed remainder.
+        return probed + results.drop(top.size)
     }
 
     /**

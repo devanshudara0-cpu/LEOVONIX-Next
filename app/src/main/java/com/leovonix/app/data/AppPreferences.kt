@@ -120,6 +120,47 @@ class AppPreferences(context: Context) {
         prefs.edit().remove(KEY_WATCHLIST).apply()
     }
 
+    /** Export ALL preferences (watchlist, history, progress, cached media) as JSON. */
+    fun exportBackup(): String {
+        val obj = JSONObject()
+        for ((k, v) in prefs.all) {
+            when (v) {
+                is String -> obj.put(k, v)
+                is Long -> obj.put(k, v)
+                is Boolean -> obj.put(k, v)
+                is Int -> obj.put(k, v)
+                is Float -> obj.put(k, v)
+                is Set<*> -> obj.put(k, JSONArray(v.filterIsInstance<String>()))
+            }
+        }
+        return obj.toString()
+    }
+
+    /** Restore preferences from a JSON backup. Returns true on success. */
+    fun importBackup(json: String): Boolean = runCatching {
+        val obj = JSONObject(json)
+        val editor = prefs.edit()
+        for (key in obj.keys()) {
+            when (val v = obj.get(key)) {
+                is String -> editor.putString(key, v)
+                is Long -> editor.putLong(key, v)
+                is Boolean -> editor.putBoolean(key, v)
+                is Int -> editor.putInt(key, v)
+                is Float -> editor.putFloat(key, v)
+                is JSONArray -> {
+                    val set = (0 until v.length()).mapNotNull { i -> v.optString(i) }.toSet()
+                    editor.putStringSet(key, set)
+                }
+            }
+        }
+        editor.apply()
+        // Refresh in-memory state.
+        watchlist = (prefs.getStringSet(KEY_WATCHLIST, emptySet()) ?: emptySet()).toSet()
+        memoryCachedMedia = null
+        progressRevision++
+        true
+    }.getOrDefault(false)
+
     fun cacheMedia(media: Media) {
         MediaRegistry.register(media)
         val current = cachedMedia().filterNot { it.id == media.id } + media

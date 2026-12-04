@@ -37,6 +37,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bookmark
@@ -1020,6 +1022,34 @@ private fun SettingsScreen(
     var showParallelDialog by remember { mutableStateOf(false) }
     var showConnDialog by remember { mutableStateOf(false) }
 
+    val backupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(prefs.exportBackup().toByteArray())
+                }
+            }
+            android.widget.Toast.makeText(context, "Backup saved", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val restoreLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val json = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            }.getOrNull()
+            val ok = json != null && prefs.importBackup(json)
+            android.widget.Toast.makeText(
+                context,
+                if (ok) "Backup restored" else "Restore failed",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     ScreenBackground {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -1121,6 +1151,26 @@ private fun SettingsScreen(
                         onClick = prefs::clearWatchlist
                     )
                 }
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                SettingsSectionTitle("Data")
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Backup,
+                    title = "Backup",
+                    subtitle = "Export watchlist, history, progress",
+                    onClick = { backupLauncher.launch("leovonix_backup.json") }
+                )
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Restore,
+                    title = "Restore",
+                    subtitle = "Import from a backup file",
+                    onClick = { restoreLauncher.launch(arrayOf("application/json")) }
+                )
             }
             item {
                 Spacer(Modifier.height(12.dp))

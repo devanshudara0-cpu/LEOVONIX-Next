@@ -148,6 +148,23 @@ object FastDownloader {
         val out = RandomAccessFile(task.file, "rw")
         out.use { f ->
             f.setLength(0)
+            // fMP4 (CMAF) streams need the init segment (#EXT-X-MAP) prepended, else the file is unplayable.
+            val mapUri = Regex("""#EXT-X-MAP:URI="([^"]+)"""").find(media)?.groupValues?.get(1)
+            if (mapUri != null) {
+                val initUrl = resolveUrl(playlistUrl, mapUri)
+                val b = Request.Builder().url(initUrl)
+                headers.forEach { (k, v) -> b.header(k, v) }
+                client.newCall(b.build()).execute().use { resp ->
+                    val body = resp.body ?: return@use
+                    val input = body.byteStream()
+                    val buf = ByteArray(64 * 1024)
+                    var read = input.read(buf)
+                    while (read >= 0) {
+                        f.write(buf, 0, read)
+                        read = input.read(buf)
+                    }
+                }
+            }
             for (seg in segmentLines) {
                 if (task.bytesDownloaded.get() > MAX_DOWNLOAD_BYTES) {
                     task.status = STATUS_FAILED

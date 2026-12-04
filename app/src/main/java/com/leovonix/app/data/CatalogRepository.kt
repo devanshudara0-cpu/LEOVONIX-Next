@@ -742,9 +742,11 @@ class CatalogRepository(
      */
     suspend fun resolveDownloadUrl(media: Media, preferredQuality: String = "1080p"): String? {
         val candidates = resolveStreams(media, preferredQuality).candidates
-        return candidates.firstOrNull {
-            it.url.contains(".mp4", true) || it.url.contains(".mkv", true) || it.url.contains(".webm", true)
-        }?.url ?: candidates.firstOrNull()?.url
+        // Candidates are already quality-ranked (preferredQuality first). Pick the exact
+        // quality match (by label) so a 1080p download doesn't silently grab the 4K stream.
+        val target = preferredQuality.lowercase().removeSuffix("p").trim()
+        return candidates.firstOrNull { it.qualityLabel.contains(target, true) }?.url
+            ?: candidates.firstOrNull()?.url
     }
 
     private suspend fun extractViaBuiltInExtractors(

@@ -282,6 +282,13 @@ fun PlayerScreen(
     var positionRetryCount by remember(media.id) { mutableIntStateOf(0) }
     var showSources by remember(media.id) { mutableStateOf(false) }
     var failedCandidates by remember(media.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    var showIntro by remember(media.id) { mutableStateOf(true) }
+
+    LaunchedEffect(media.id) {
+        showIntro = true
+        kotlinx.coroutines.delay(2_000)
+        showIntro = false
+    }
 
     var dragMode by remember { mutableIntStateOf(0) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
@@ -661,6 +668,34 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // LEOVONIX watermark (top-right corner, always visible)
+        Text(
+            text = "LEOVONIX",
+            color = Color.White.copy(alpha = 0.55f),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp)
+        )
+
+        // LEOVONIX intro branding (first 2s)
+        if (showIntro) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Midnight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "LEOVONIX",
+                    color = NeonCyan,
+                    style = MaterialTheme.typography.displayLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
 
         Box(
             modifier = Modifier

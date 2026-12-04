@@ -1003,12 +1003,16 @@ fun PlayerScreen(
                                 Text("PiP", style = MaterialTheme.typography.labelLarge)
                             }
                         }
-                        // Share
+                        // Share (direct stream/download link of the current quality)
                         TextButton(
                             onClick = {
+                                val link = resolvedStreams?.candidates?.getOrNull(candidateIndex)?.url
                                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, "${media.title} - LEOVONIX")
+                                    putExtra(
+                                        android.content.Intent.EXTRA_TEXT,
+                                        if (!link.isNullOrBlank()) link else "${media.title} - LEOVONIX"
+                                    )
                                 }
                                 context.startActivity(android.content.Intent.createChooser(send, "Share"))
                             },

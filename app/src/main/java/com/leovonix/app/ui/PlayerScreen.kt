@@ -242,6 +242,9 @@ fun PlayerScreen(
             .setLoadControl(loadControl)
             .build()
             .also { player ->
+                // Start paused — the LEOVONIX intro plays first (pre-roll), then the movie
+                // starts from 0 (natural, total viewing = 2s intro + full movie).
+                player.playWhenReady = false
                 // Unlock full 4K from the very first prepare(): lift the cap to 3840x2160, drop the "stay within
                 // the screen size" viewport limit (what pins adaptive HLS/DASH ladders to ~1080p on 1080p phones)
                 // and prefer the highest bitrate the device can decode.
@@ -286,8 +289,10 @@ fun PlayerScreen(
 
     LaunchedEffect(media.id) {
         showIntro = true
+        exoPlayer.playWhenReady = false
         kotlinx.coroutines.delay(2_000)
         showIntro = false
+        exoPlayer.playWhenReady = true
     }
 
     var dragMode by remember { mutableIntStateOf(0) }

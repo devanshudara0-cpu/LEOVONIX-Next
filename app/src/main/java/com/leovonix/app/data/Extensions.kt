@@ -45,6 +45,82 @@ private val defaultEnabledIds = setOf(
 )
 
 val builtInExtensions: List<ExtensionInfo> = listOf(
+    // === LEOVONIX content-type servers (virtual, use universal IMDB+189-extractor resolver) ===
+    ExtensionInfo(
+        id = "leo-movies",
+        name = "LEOVONIX Movies Server",
+        description = "LEOVONIX Movies — all movies via universal resolver",
+        source = "LEOVONIX Movies",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        category = "Movies",
+        url = "",
+        enabled = false,
+        removable = true
+    ),
+    ExtensionInfo(
+        id = "leo-series",
+        name = "LEOVONIX Series Server",
+        description = "LEOVONIX Series — all web series via universal resolver",
+        source = "LEOVONIX Series",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        category = "Web Series",
+        url = "",
+        enabled = false,
+        removable = true
+    ),
+    ExtensionInfo(
+        id = "leo-anime",
+        name = "LEOVONIX Anime Server",
+        description = "LEOVONIX Anime — anime via universal resolver",
+        source = "LEOVONIX Anime",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        category = "Anime",
+        url = "",
+        enabled = false,
+        removable = true
+    ),
+    ExtensionInfo(
+        id = "leo-live",
+        name = "LEOVONIX Live Server",
+        description = "LEOVONIX Live — live TV channels",
+        source = "LEOVONIX Live",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        category = "Live",
+        url = "",
+        enabled = false,
+        removable = true
+    ),
+    ExtensionInfo(
+        id = "leo-4k",
+        name = "LEOVONIX 4K Server",
+        description = "LEOVONIX 4K — 4K/2160p content via universal resolver",
+        source = "LEOVONIX 4K",
+        icon = "movie",
+        accent = 0xFF00E5FF,
+        version = "1",
+        author = "LEOVONIX",
+        kind = ExtensionKind.BUILT_IN,
+        category = "4K Movies",
+        url = "",
+        enabled = false,
+        removable = true
+    ),
     ExtensionInfo(
         id = "vegamovies",
         name = "LEOVONIX VegaMovies Server",

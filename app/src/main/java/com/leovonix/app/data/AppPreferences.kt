@@ -45,6 +45,9 @@ class AppPreferences(context: Context) {
     var sleepTimerMinutes by mutableStateOf(prefs.getInt(KEY_SLEEP_TIMER, 0))
         private set
 
+    var downloadScheduleTime by mutableStateOf(prefs.getString(KEY_SCHEDULE, "") ?: "")
+        private set
+
     init {
         Network.bypassCloudflareEnabled = bypassCloudflare
         Network.hideDeadResults = hideDeadResults
@@ -114,6 +117,11 @@ class AppPreferences(context: Context) {
     fun updateSleepTimer(minutes: Int) {
         sleepTimerMinutes = minutes.coerceIn(0, 180)
         prefs.edit().putInt(KEY_SLEEP_TIMER, sleepTimerMinutes).apply()
+    }
+
+    fun updateDownloadScheduleTime(time: String) {
+        downloadScheduleTime = time
+        prefs.edit().putString(KEY_SCHEDULE, time).apply()
     }
 
     fun toggleWatchlist(id: String) {
@@ -297,6 +305,7 @@ class AppPreferences(context: Context) {
         const val KEY_PARALLEL_DL = "parallel_downloads"
         const val KEY_CONN_CONN = "concurrent_connections"
         const val KEY_SLEEP_TIMER = "sleep_timer"
+        const val KEY_SCHEDULE = "download_schedule"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
         const val KEY_WATCH_HISTORY = "watch_history"

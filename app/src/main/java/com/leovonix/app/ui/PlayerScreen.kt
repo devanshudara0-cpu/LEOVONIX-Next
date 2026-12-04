@@ -1301,6 +1301,16 @@ private fun SourcesPanel(
                             when {
                                 isActive -> Icon(Icons.Rounded.Check, contentDescription = "Playing", tint = NeonCyan)
                                 isFailed -> Text("Failed", color = Color(0xFFFF6B6B), style = MaterialTheme.typography.labelMedium)
+                                else -> {
+                                    val health = when {
+                                        c.qualityLabel.contains("2160", true) || c.qualityLabel.contains("4k", true) ->
+                                            "Excellent" to Color(0xFF4ADE80)
+                                        c.qualityLabel.contains("1080", true) -> "Good" to NeonCyan
+                                        c.qualityLabel.contains("720", true) -> "Fair" to Color(0xFFF59E0B)
+                                        else -> "Data saver" to TextSecondary
+                                    }
+                                    Text(health.first, color = health.second, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }

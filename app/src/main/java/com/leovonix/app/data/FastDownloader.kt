@@ -43,6 +43,10 @@ object FastDownloader {
     private const val MIN_SPLIT = 2L * 1024 * 1024
     private const val MAX_DOWNLOAD_BYTES = 4L * 1024 * 1024 * 1024
 
+    @Volatile
+    var totalDataUsed = AtomicLong(0)
+        private set
+
     fun updateConfig(parallel: Int, connections: Int) {
         maxParallel = parallel.coerceIn(1, 10)
         segments = connections.coerceIn(1, 10)
@@ -98,6 +102,7 @@ object FastDownloader {
             }
         }
         task.status = STATUS_COMPLETE
+        totalDataUsed.addAndGet(task.bytesDownloaded.get())
     }
 
     private fun getText(url: String, headers: Map<String, String>): String {

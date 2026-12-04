@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Article
@@ -1227,6 +1229,29 @@ private fun SettingsScreen(
                     title = "Restore",
                     subtitle = "Import from a backup file",
                     onClick = { restoreLauncher.launch(arrayOf("application/json")) }
+                )
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.DataUsage,
+                    title = "Data used",
+                    subtitle = com.leovonix.app.data.AppDownloader.formatFileSize(
+                        com.leovonix.app.data.FastDownloader.totalDataUsed.get()
+                    ),
+                    onClick = { }
+                )
+            }
+            item {
+                SettingsRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = "Download scheduler",
+                    subtitle = if (prefs.downloadScheduleTime.isBlank()) "Off" else prefs.downloadScheduleTime,
+                    onClick = {
+                        val next = when (prefs.downloadScheduleTime) {
+                            "" -> "02:00"; "02:00" -> "04:00"; "04:00" -> "06:00"; "06:00" -> "22:00"; else -> ""
+                        }
+                        prefs.updateDownloadScheduleTime(next)
+                    }
                 )
             }
             item {

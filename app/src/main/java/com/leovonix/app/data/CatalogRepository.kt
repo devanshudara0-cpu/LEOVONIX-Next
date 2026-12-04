@@ -233,6 +233,10 @@ class CatalogRepository(
         "yts" -> runCatching { YTSScraper.search(query) }.getOrDefault(emptyList())
         "streamplay" -> runCatching { StreamPlayScraper.search(query) }.getOrDefault(emptyList())
         "allmovieland" -> runCatching { AllMovieLandScraper.search(query) }.getOrDefault(emptyList())
+        // LEOVONIX content-type virtual servers -> Cinemeta catalog (resolve via universal).
+        "leo-movies", "leo-4k" -> runCatching { cinemetaProvider.searchMovies(query) }.getOrDefault(emptyList())
+        "leo-series" -> runCatching { cinemetaProvider.searchSeries(query) }.getOrDefault(emptyList())
+        "leo-anime" -> runCatching { cinemetaProvider.searchSeries(query) }.getOrDefault(emptyList())
         else -> emptyList()
     }
 

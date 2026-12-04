@@ -41,6 +41,7 @@ object FastDownloader {
 
     private val running = AtomicLong(0)
     private const val MIN_SPLIT = 2L * 1024 * 1024
+    private const val MAX_DOWNLOAD_BYTES = 4L * 1024 * 1024 * 1024
 
     fun updateConfig(parallel: Int, connections: Int) {
         maxParallel = parallel.coerceIn(1, 10)
@@ -119,11 +120,17 @@ object FastDownloader {
         val variants = Regex("""#EXT-X-STREAM-INF:([^\n]*)\n([^\n]+)""").findAll(raw).map {
             val attrs = it.groupValues[1]
             val h = Regex("""RESOLUTION=\d+x(\d+)""").find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            h to resolveUrl(task.url, it.groupValues[2])
+            val bw = Regex("""BANDWIDTH=(\d+)""").find(attrs)?.groupValues?.get(1)?.toLongOrNull() ?: Long.MAX_VALUE
+            Triple(h, bw, resolveUrl(task.url, it.groupValues[2]))
         }.toList()
-        val variant = variants.minByOrNull { kotlin.math.abs(it.first - targetH) }?.second
-        val playlistUrl = variant ?: task.url
-        val media = if (variant != null) getText(playlistUrl, headers) else raw
+        // Match RESOLUTION height to target; if no RESOLUTION, pick lowest bandwidth (closest to 480p).
+        val variant = variants
+            .filter { it.first > 0 }
+            .minByOrNull { kotlin.math.abs(it.first - targetH) }?.third
+            ?: variants.minByOrNull { it.second }?.third
+            ?: task.url
+        val playlistUrl = variant
+        val media = if (variant != task.url) getText(playlistUrl, headers) else raw
         // Only VOD segments (stop at #EXT-X-ENDLIST); ignore live playlists that never end.
         val segmentLines = Regex("""(?m)^([^#\s][^\s]*)""").findAll(media)
             .map { resolveUrl(playlistUrl, it.groupValues[1]) }.toList()
@@ -131,6 +138,10 @@ object FastDownloader {
         out.use { f ->
             f.setLength(0)
             for (seg in segmentLines) {
+                if (task.bytesDownloaded.get() > MAX_DOWNLOAD_BYTES) {
+                    task.status = STATUS_FAILED
+                    return
+                }
                 val b = Request.Builder().url(seg)
                 headers.forEach { (k, v) -> b.header(k, v) }
                 client.newCall(b.build()).execute().use { resp ->

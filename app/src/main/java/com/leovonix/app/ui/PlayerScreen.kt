@@ -15,6 +15,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.material.icons.rounded.ContentCut
+import com.leovonix.app.data.ClipHelper
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.rounded.QrCode
@@ -296,6 +298,9 @@ fun PlayerScreen(
     var positionRetryCount by remember(media.id) { mutableIntStateOf(0) }
     var showSources by remember(media.id) { mutableStateOf(false) }
     var showResumeQr by remember(media.id) { mutableStateOf(false) }
+    var showClipDialog by remember(media.id) { mutableStateOf(false) }
+    var clipStart by remember(media.id) { mutableLongStateOf(0L) }
+    var clipDuration by remember(media.id) { mutableLongStateOf(30_000L) }
     var failedCandidates by remember(media.id) { mutableStateOf<Set<Int>>(emptySet()) }
     var showIntro by remember(media.id) { mutableStateOf(true) }
 
@@ -1048,6 +1053,19 @@ fun PlayerScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Resume", style = MaterialTheme.typography.labelLarge)
                         }
+                        // Clip (trim + export)
+                        TextButton(
+                            onClick = {
+                                clipStart = exoPlayer.currentPosition
+                                showClipDialog = true
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Clip", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                     val availableSubs = buildList {
                         add("off" to "Off")
@@ -1215,6 +1233,59 @@ Slider(
                 }
             }
         }
+
+        if (showClipDialog) {
+            androidx.compose.material3.AlertDialog(
+    onDismissRequest = { showClipDialog = false },
+    containerColor = CardSurface,
+    titleContentColor = TextPrimary,
+    textContentColor = TextSecondary,
+    title = { Text("Clip", color = TextPrimary) },
+    text = {
+    Column {
+    Text("Start: ${clipStart / 1000}s", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+    androidx.compose.material3.Slider(
+    value = clipStart.toFloat(),
+    onValueChange = { clipStart = it.toLong() },
+    valueRange = 0f..(duration.coerceAtLeast(1000L)).toFloat()
+    )
+    Spacer(Modifier.height(8.dp))
+    Text("Duration: ${clipDuration / 1000}s", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+    androidx.compose.material3.Slider(
+    value = clipDuration.toFloat(),
+    onValueChange = { clipDuration = it.toLong() },
+    valueRange = 5f..120f
+    )
+    }
+    },
+    confirmButton = {
+    TextButton(onClick = {
+    showClipDialog = false
+    coroutineScope.launch {
+    val url = resolvedStreams?.candidates?.getOrNull(candidateIndex)?.url
+    if (url != null) {
+    val file = withContext(Dispatchers.IO) {
+    ClipHelper.clip(context, url, clipStart, clipDuration, media.title)
+    }
+    if (file != null) {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+    type = "video/*"
+    putExtra(android.content.Intent.EXTRA_STREAM, androidx.core.net.toUri(file))
+    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "Share"))
+    } else {
+    android.widget.Toast.makeText(context, "Clip not available for this source", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    }
+    }
+    }) { Text("Clip", color = NeonCyan) }
+    },
+    dismissButton = {
+    TextButton(onClick = { showClipDialog = false }) { Text("Cancel", color = TextSecondary) }
+    }
+    )
+    }
 
         if (showResumeQr) {
             val qr = remember(media.id, candidateIndex) {

@@ -104,6 +104,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
+    // Clip Maker (FFmpeg-kit maintained fork)
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
+
     // Networking, DoH, CloudStream Plugin Runtime, Parsing & JS Unpacking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")

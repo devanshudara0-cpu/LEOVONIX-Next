@@ -22,18 +22,6 @@ android {
         buildConfig = true
     }
 
-    // nextlib-media3ext and ffmpeg-kit both bundle FFmpeg .so — pick first to avoid duplicate.
-    packaging {
-        jniLibs {
-            pickFirsts += listOf(
-                "**/libavcodec.so", "**/libavformat.so", "**/libavutil.so",
-                "**/libavfilter.so", "**/libswscale.so", "**/libswresample.so",
-                "**/libavdevice.so"
-            )
-        }
-    }
-}
-
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_21
@@ -65,6 +53,13 @@ android {
                 "/META-INF/NOTICE*",
                 "/META-INF/INDEX.LIST",
                 "/META-INF/versions/*/OSGI-INF/MANIFEST.MF"
+            )
+        }
+        jniLibs {
+            pickFirsts += listOf(
+                "**/libavcodec.so", "**/libavformat.so", "**/libavutil.so",
+                "**/libavfilter.so", "**/libswscale.so", "**/libswresample.so",
+                "**/libavdevice.so"
             )
         }
     }

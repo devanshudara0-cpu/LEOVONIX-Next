@@ -1267,8 +1267,12 @@ Slider(
     Text("Create a party or join with a code", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
     Spacer(Modifier.height(8.dp))
     TextButton(onClick = {
+    runCatching {
     val r = WatchPartyManager.createRoom()
     partyCode = r.code
+    }.onFailure {
+    android.widget.Toast.makeText(context, "Party unavailable", android.widget.Toast.LENGTH_SHORT).show()
+    }
     }) { Text("Create Party", color = NeonCyan) }
     Spacer(Modifier.height(6.dp))
     androidx.compose.material3.OutlinedTextField(
@@ -1279,9 +1283,13 @@ Slider(
     )
     Spacer(Modifier.height(6.dp))
     TextButton(onClick = {
+    runCatching {
     val r = WatchPartyManager.joinRoom(partyCode)
     if (r == null) {
     android.widget.Toast.makeText(context, "Room not found", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    }.onFailure {
+    android.widget.Toast.makeText(context, "Party unavailable", android.widget.Toast.LENGTH_SHORT).show()
     }
     }) { Text("Join", color = NeonCyan) }
     } else {

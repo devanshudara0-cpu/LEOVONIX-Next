@@ -1372,7 +1372,7 @@ Slider(
 
         if (showResumeQr) {
             val qr = remember(media.id, candidateIndex) {
-    QrHelper.generate(QrHelper.encode(media.id, media.source, exoPlayer.currentPosition))
+    runCatching { QrHelper.generate(QrHelper.encode(media.id, media.source, exoPlayer.currentPosition)) }.getOrNull()
     }
     androidx.compose.material3.AlertDialog(
     onDismissRequest = { showResumeQr = false },

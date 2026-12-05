@@ -24,7 +24,7 @@ object WatchPartyManager {
                 .setProjectId(config.projectId)
                 .setApplicationId("com.leovonix.app")
                 .build()
-            FirebaseApp.initializeApp(com.leovonix.core.app, options, "leo-$pid")
+            FirebaseApp.initializeApp(com.leovonix.api.getContext() as android.content.Context, options, "leo-$pid")
                 ?: FirebaseApp.getInstance("leo-$pid")
         }
         return FirebaseDatabase.getInstance(app).reference

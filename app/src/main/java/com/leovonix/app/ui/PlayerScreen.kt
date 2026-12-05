@@ -1410,7 +1410,7 @@ private fun buildSubtitleConfig(sub: SubtitleCandidate): MediaItem.SubtitleConfi
         .setMimeType(mime)
         .setLanguage(langCode)
         .setLabel(sub.lang)
-        .setSelectionFlags(0)
+        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
         .build()
 }
 

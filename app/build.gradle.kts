@@ -114,6 +114,9 @@ dependencies {
     // Clip Maker (FFmpeg-kit maintained fork)
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
 
+    // Watch Party (Firebase Realtime Database)
+    implementation("com.google.firebase:firebase-database:21.0.0")
+
     // Networking, DoH, CloudStream Plugin Runtime, Parsing & JS Unpacking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")

@@ -144,7 +144,6 @@ import com.leovonix.app.data.StreamCandidate
 import com.leovonix.app.data.StreamKind
 import com.leovonix.app.data.SubtitleCandidate
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.core.net.toUri
@@ -1265,7 +1264,7 @@ Slider(
     confirmButton = {
     TextButton(onClick = {
     showClipDialog = false
-    coroutineScope.launch {
+    appScope.launch {
     val url = resolvedStreams?.candidates?.getOrNull(candidateIndex)?.url
     if (url != null) {
     val file = withContext(Dispatchers.IO) {
@@ -1274,7 +1273,7 @@ Slider(
     if (file != null) {
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
     type = "video/*"
-    putExtra(android.content.Intent.EXTRA_STREAM, androidx.core.net.toUri(file))
+    putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.fromFile(file))
     addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(android.content.Intent.createChooser(send, "Share"))

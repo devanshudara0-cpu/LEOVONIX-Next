@@ -11,6 +11,8 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -774,22 +776,23 @@ fun PlayerScreen(
 
         AnimatedVisibility(
         visible = doubleTapFeedback != null,
-        enter = fadeIn(),
-        exit = fadeOut()
+        enter = scaleIn(initialScale = 0.7f) + fadeIn(),
+        exit = scaleOut(targetScale = 0.7f) + fadeOut()
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .align(if (doubleTapFeedback?.contains("⏪") == true) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(horizontal = 32.dp, vertical = 16.dp),
-            color = Midnight.copy(alpha = 0.9f),
-            shape = RoundedCornerShape(16.dp)
+                .padding(horizontal = 40.dp)
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(Midnight.copy(alpha = 0.85f)),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = doubleTapFeedback ?: "",
-                color = NeonCyan,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+            Icon(
+                imageVector = if (doubleTapFeedback?.contains("⏪") == true) Icons.Rounded.Replay10 else Icons.Rounded.Forward10,
+                contentDescription = null,
+                tint = NeonCyan,
+                modifier = Modifier.size(40.dp)
             )
         }
     }

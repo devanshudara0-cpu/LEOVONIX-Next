@@ -100,6 +100,10 @@ dependencies {
     implementation("androidx.media3:media3-common:1.9.3")
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.9.3-0.12.0")
 
+    // QR (Resume-Everywhere handoff)
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
     // Networking, DoH, CloudStream Plugin Runtime, Parsing & JS Unpacking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")

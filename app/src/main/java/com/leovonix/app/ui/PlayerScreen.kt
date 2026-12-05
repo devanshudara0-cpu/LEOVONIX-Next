@@ -15,6 +15,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.rounded.QrCode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -291,6 +294,7 @@ fun PlayerScreen(
     var candidateIndex by remember(media.id) { mutableIntStateOf(0) }
     var positionRetryCount by remember(media.id) { mutableIntStateOf(0) }
     var showSources by remember(media.id) { mutableStateOf(false) }
+    var showResumeQr by remember(media.id) { mutableStateOf(false) }
     var failedCandidates by remember(media.id) { mutableStateOf<Set<Int>>(emptySet()) }
     var showIntro by remember(media.id) { mutableStateOf(true) }
 
@@ -607,9 +611,10 @@ fun PlayerScreen(
             // downscales smoothly when it dips — no 4K buffering/lag.
             .setForceHighestSupportedBitrate(false)
             .build()
-        val saved = savedPosition
+        val saved = if (Network.resumeMediaId == media.id) Network.resumePositionMs else savedPosition
         if (saved > 0L) {
             exoPlayer.seekTo(saved)
+            if (Network.resumeMediaId == media.id) Network.resumeMediaId = null
         }
         qualitySwitchError = null
     }
@@ -1032,6 +1037,16 @@ fun PlayerScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Share", style = MaterialTheme.typography.labelLarge)
                         }
+                        // Continue on another device (QR handoff)
+                        TextButton(
+                            onClick = { showResumeQr = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.QrCode, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Resume", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                     val availableSubs = buildList {
                         add("off" to "Off")
@@ -1199,6 +1214,35 @@ Slider(
                 }
             }
         }
+
+        if (showResumeQr) {
+            val qr = remember(media.id, candidateIndex) {
+    QrHelper.generate(QrHelper.encode(media.id, media.source, exoPlayer.currentPosition))
+    }
+    androidx.compose.material3.AlertDialog(
+    onDismissRequest = { showResumeQr = false },
+    containerColor = CardSurface,
+    titleContentColor = TextPrimary,
+    textContentColor = TextSecondary,
+    title = { Text("Continue on another device", color = TextPrimary) },
+    text = {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    if (qr != null) {
+    androidx.compose.foundation.Image(
+    bitmap = qr.asImageBitmap(),
+    contentDescription = "Resume QR",
+    modifier = Modifier.size(220.dp)
+    )
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Scan this QR on your other device", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+    }
+    },
+    confirmButton = {
+    TextButton(onClick = { showResumeQr = false }) { Text("Done", color = NeonCyan) }
+    }
+    )
+    }
 
         if (showSources) {
             SourcesPanel(

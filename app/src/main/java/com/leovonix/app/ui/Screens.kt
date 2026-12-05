@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Article
@@ -388,6 +389,25 @@ private fun HomeScreen(
             .take(10)
     }
 
+    val context = LocalContext.current
+    val scanLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        com.journeyapps.barcodescanner.ScanContract()
+    ) { result ->
+        val decoded = QrHelper.decode(result.contents ?: "")
+        if (decoded != null) {
+            val (tid, _, t) = decoded
+            Network.resumeMediaId = tid
+            Network.resumePositionMs = t
+            val media = prefs.cachedMedia().find { it.id == tid }
+                ?: MediaRegistry.get(tid)
+            if (media != null) {
+                onOpenMedia(media)
+            } else {
+                android.widget.Toast.makeText(context, "Title not found", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     ScreenBackground {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -471,6 +491,27 @@ private fun HomeScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                }
+            }
+
+            // Scan to Resume card
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 8.dp)
+                        .clickable { scanLauncher.launch(null) },
+                    color = CardSurface,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = NeonCyan)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Scan to Resume", color = TextPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             }

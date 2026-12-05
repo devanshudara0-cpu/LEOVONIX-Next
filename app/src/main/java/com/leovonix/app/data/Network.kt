@@ -43,6 +43,13 @@ object Network {
     /** Provider ids that failed/timed out this session (for "Hide dead results"). */
     val deadProviders: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    // Resume-Everywhere QR handoff: set on scan, consumed by the player for the initial seek.
+    @Volatile
+    var resumeMediaId: String? = null
+
+    @Volatile
+    var resumePositionMs: Long = 0L
+
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 

@@ -604,22 +604,6 @@ private fun SearchScreen(
                     unfocusedTextColor = TextPrimary
                 )
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                IconButton(onClick = {
-                    val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(
-                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                        )
-                    }
-                    voiceLauncher.launch(intent)
-                }) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = NeonCyan)
-                }
-            }
             Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = AppPadding),
@@ -1781,22 +1765,25 @@ private fun ExtensionsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TextButton(
-                            onClick = {
-                                extensions.forEach { if (!it.enabled) store.toggle(it.id) }
-                            }
-                        ) { Text("Enable all", color = NeonCyan) }
-                        TextButton(
-                            onClick = {
-                                extensions.forEach { if (it.enabled) store.toggle(it.id) }
-                            }
-                        ) { Text("Disable all", color = NeonCyan) }
-                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            extensions.forEach { if (!it.enabled) store.toggle(it.id) }
+                        }
+                    ) { Text("Enable all", color = NeonCyan) }
+                    TextButton(
+                        onClick = {
+                            extensions.forEach { if (it.enabled) store.toggle(it.id) }
+                        }
+                    ) { Text("Disable all", color = NeonCyan) }
                 }
             }
             item {

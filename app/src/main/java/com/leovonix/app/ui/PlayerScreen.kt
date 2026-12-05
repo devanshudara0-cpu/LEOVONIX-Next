@@ -775,10 +775,10 @@ fun PlayerScreen(
         }
 
         Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
+            modifier = Modifier.fillMaxSize()
         ) {
         AnimatedVisibility(
+        modifier = Modifier.align(if (doubleTapFeedback?.contains("⏪") == true) Alignment.CenterStart else Alignment.CenterEnd),
         visible = doubleTapFeedback != null,
         enter = scaleIn(initialScale = 0.7f) + fadeIn(),
         exit = scaleOut(targetScale = 0.7f) + fadeOut()

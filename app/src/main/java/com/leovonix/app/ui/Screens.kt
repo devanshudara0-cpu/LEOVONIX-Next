@@ -401,7 +401,7 @@ private fun HomeScreen(
             Network.resumeMediaId = tid
             Network.resumePositionMs = t
             val media = prefs.cachedMedia().find { it.id == tid }
-                ?: MediaRegistry.get(tid)
+                ?: MediaRegistry.find(tid)
             if (media != null) {
                 onOpenMedia(media)
             } else {

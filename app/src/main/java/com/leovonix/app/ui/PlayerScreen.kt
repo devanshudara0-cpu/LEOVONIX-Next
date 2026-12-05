@@ -781,8 +781,7 @@ fun PlayerScreen(
     ) {
         Box(
             modifier = Modifier
-                .align(if (doubleTapFeedback?.contains("⏪") == true) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(horizontal = 40.dp)
+                .align(Alignment.Center)
                 .size(72.dp)
                 .clip(CircleShape)
                 .background(Midnight.copy(alpha = 0.85f)),

@@ -46,7 +46,7 @@ object Network {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    private const val MAX_RETRIES = 1
+    private const val MAX_RETRIES = 1 // retry
     private const val BASE_DELAY_MS = 400L
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()

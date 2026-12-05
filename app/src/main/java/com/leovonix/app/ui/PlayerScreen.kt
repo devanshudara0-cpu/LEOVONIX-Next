@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Groups
 import com.leovonix.app.data.ClipHelper
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -304,6 +305,8 @@ fun PlayerScreen(
     var showSources by remember(media.id) { mutableStateOf(false) }
     var showResumeQr by remember(media.id) { mutableStateOf(false) }
     var showClipDialog by remember(media.id) { mutableStateOf(false) }
+    var showPartyDialog by remember(media.id) { mutableStateOf(false) }
+    var partyCode by remember(media.id) { mutableStateOf("") }
     var clipStart by remember(media.id) { mutableLongStateOf(0L) }
     var clipDuration by remember(media.id) { mutableLongStateOf(30_000L) }
     var failedCandidates by remember(media.id) { mutableStateOf<Set<Int>>(emptySet()) }
@@ -1071,6 +1074,16 @@ fun PlayerScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Clip", style = MaterialTheme.typography.labelLarge)
                         }
+                        // Watch Party
+                        TextButton(
+                            onClick = { showPartyDialog = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Party", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                     val availableSubs = buildList {
                         add("off" to "Off")
@@ -1238,6 +1251,62 @@ Slider(
                 }
             }
         }
+
+        if (showPartyDialog) {
+            androidx.compose.material3.AlertDialog(
+    onDismissRequest = { showPartyDialog = false },
+    containerColor = CardSurface,
+    titleContentColor = TextPrimary,
+    textContentColor = TextSecondary,
+    title = { Text("Watch Party", color = TextPrimary) },
+    text = {
+    Column {
+    val room = WatchPartyManager.currentRoom
+    if (room == null) {
+    Text("Create a party or join with a code", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+    Spacer(Modifier.height(8.dp))
+    TextButton(onClick = {
+    val r = WatchPartyManager.createRoom()
+    partyCode = r.code
+    }) { Text("Create Party", color = NeonCyan) }
+    Spacer(Modifier.height(6.dp))
+    androidx.compose.material3.OutlinedTextField(
+    value = partyCode,
+    onValueChange = { partyCode = it },
+    placeholder = { Text("Enter party code") },
+    modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(6.dp))
+    TextButton(onClick = {
+    val r = WatchPartyManager.joinRoom(partyCode)
+    if (r == null) {
+    android.widget.Toast.makeText(context, "Room not found", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    }) { Text("Join", color = NeonCyan) }
+    } else {
+    Text("Party code: ${room.code}", color = TextPrimary, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+    Text("Share this code with friends", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+    Spacer(Modifier.height(8.dp))
+    TextButton(onClick = {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+    type = "text/plain"
+    putExtra(android.content.Intent.EXTRA_TEXT, "Join my LEOVONIX Watch Party: ${room.code}")
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "Share"))
+    }) { Text("Share Code", color = NeonCyan) }
+    TextButton(onClick = {
+    WatchPartyManager.leave()
+    showPartyDialog = false
+    }) { Text("Leave", color = Color(0xFFEF4444)) }
+    }
+    }
+    },
+    confirmButton = {
+    TextButton(onClick = { showPartyDialog = false }) { Text("Close", color = NeonCyan) }
+    }
+    )
+    }
 
         if (showClipDialog) {
             androidx.compose.material3.AlertDialog(

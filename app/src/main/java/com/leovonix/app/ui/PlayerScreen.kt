@@ -679,6 +679,11 @@ fun PlayerScreen(
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setKeepContentOnPlayerReset(true)
                     setBackgroundColor(android.graphics.Color.BLACK)
+                    // Ensure fullscreen (default programmatic PlayerView is wrap_content -> top-left corner).
+                    layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     setPlayer(exoPlayer)
                 }
             },

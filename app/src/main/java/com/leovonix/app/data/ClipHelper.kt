@@ -24,7 +24,7 @@ object ClipHelper {
             out.absolutePath
         )
         return runCatching {
-            val session = FFmpegKit.executeWithArguments(args)
+            val session = FFmpegKit.executeWithArguments(args.toTypedArray())
             if (ReturnCode.isSuccess(session.returnCode)) out else null
         }.getOrNull()
     }

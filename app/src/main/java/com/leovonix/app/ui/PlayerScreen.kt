@@ -144,6 +144,10 @@ import com.leovonix.app.data.StreamCandidate
 import com.leovonix.app.data.StreamKind
 import com.leovonix.app.data.SubtitleCandidate
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.core.net.toUri
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs

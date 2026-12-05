@@ -774,6 +774,10 @@ fun PlayerScreen(
             }
         }
 
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
         AnimatedVisibility(
         visible = doubleTapFeedback != null,
         enter = scaleIn(initialScale = 0.7f) + fadeIn(),
@@ -781,7 +785,6 @@ fun PlayerScreen(
     ) {
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
                 .size(72.dp)
                 .clip(CircleShape)
                 .background(Midnight.copy(alpha = 0.85f)),
@@ -795,6 +798,7 @@ fun PlayerScreen(
             )
         }
     }
+        }
 
         dragText?.let { text ->
             Surface(

@@ -656,6 +656,8 @@ fun PlayerScreen(
                     screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
                 activity.requestedOrientation = originalOrientation
+                // Binge streak: record watch time (position at exit).
+                runCatching { prefs.addWatchTime(exoPlayer.currentPosition) }
             }
         }
     }

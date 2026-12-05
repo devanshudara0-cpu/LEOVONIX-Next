@@ -48,6 +48,41 @@ class AppPreferences(context: Context) {
     var downloadScheduleTime by mutableStateOf(prefs.getString(KEY_SCHEDULE, "") ?: "")
         private set
 
+    // === Binge Streak + Stats (local) ===
+    private val watchDates: Set<String>
+        get() = prefs.getStringSet(KEY_WATCH_DATES, emptySet()) ?: emptySet()
+
+    var totalWatchMs by mutableStateOf(prefs.getLong(KEY_TOTAL_WATCH, 0L))
+        private set
+
+    fun recordWatchDay() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+        if (today !in watchDates) {
+            prefs.edit().putStringSet(KEY_WATCH_DATES, watchDates + today).apply()
+        }
+    }
+
+    fun addWatchTime(ms: Long) {
+        if (ms <= 0L) return
+        totalWatchMs += ms
+        prefs.edit().putLong(KEY_TOTAL_WATCH, totalWatchMs).apply()
+        if (ms >= 10 * 60_000L) recordWatchDay()
+    }
+
+    /** Consecutive days (ending today or yesterday) with >= 10 min watch. */
+    fun streakCount(): Int {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val cal = java.util.Calendar.getInstance()
+        var streak = 0
+        if (fmt.format(cal.time) !in watchDates) cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        while (fmt.format(cal.time) in watchDates) {
+            streak++
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        return streak
+    }
+
     init {
         Network.bypassCloudflareEnabled = bypassCloudflare
         Network.hideDeadResults = hideDeadResults
@@ -306,6 +341,8 @@ class AppPreferences(context: Context) {
         const val KEY_CONN_CONN = "concurrent_connections"
         const val KEY_SLEEP_TIMER = "sleep_timer"
         const val KEY_SCHEDULE = "download_schedule"
+        const val KEY_WATCH_DATES = "watch_dates"
+        const val KEY_TOTAL_WATCH = "total_watch_ms"
         const val KEY_WATCHLIST = "watchlist"
         const val KEY_CACHED_MEDIA = "cached_media"
         const val KEY_WATCH_HISTORY = "watch_history"

@@ -394,6 +394,34 @@ private fun HomeScreen(
         ) {
             item { BrandTopBar(onSettings = onOpenSettings) }
 
+            // Binge streak card
+            item {
+                val streak = remember(prefs.progressRevision) { prefs.streakCount() }
+                if (streak > 0) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppPadding, vertical = 8.dp),
+                        color = CardSurface,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("🔥", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "$streak-day streak",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             // Continue Watching section (playback progress > 1%)
             if (continueItems.isNotEmpty()) {
                 item {

@@ -981,20 +981,6 @@ fun PlayerScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Sources", style = MaterialTheme.typography.labelLarge)
                         }
-                        // Skip intro (seek +10s)
-                        TextButton(
-                            onClick = {
-                                val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
-                                exoPlayer.seekTo(newPos)
-                                doubleTapFeedback = "⏭ +10s"
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Icon(Icons.Rounded.FastForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Skip", style = MaterialTheme.typography.labelLarge)
-                        }
                         // Picture-in-Picture (Android 8+)
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                             TextButton(

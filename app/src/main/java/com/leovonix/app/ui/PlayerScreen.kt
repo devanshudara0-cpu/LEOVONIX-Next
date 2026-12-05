@@ -141,6 +141,7 @@ import com.leovonix.app.data.MediaRegistry
 import com.leovonix.app.data.Network
 import com.leovonix.app.data.appScope
 import com.leovonix.app.data.QrHelper
+import com.leovonix.app.data.WatchPartyManager
 import com.leovonix.app.data.ResolvedStreams
 import com.leovonix.app.data.StreamCandidate
 import com.leovonix.app.data.StreamKind

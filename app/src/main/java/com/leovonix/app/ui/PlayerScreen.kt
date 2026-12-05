@@ -136,6 +136,7 @@ import com.leovonix.app.data.CatalogRepository
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
 import com.leovonix.app.data.Network
+import com.leovonix.app.data.QrHelper
 import com.leovonix.app.data.ResolvedStreams
 import com.leovonix.app.data.StreamCandidate
 import com.leovonix.app.data.StreamKind

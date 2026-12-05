@@ -139,6 +139,8 @@ import com.leovonix.app.data.ExtensionInfo
 import com.leovonix.app.data.LogBuffer
 import com.leovonix.app.data.Media
 import com.leovonix.app.data.MediaRegistry
+import com.leovonix.app.data.Network
+import com.leovonix.app.data.QrHelper
 import com.leovonix.app.data.SearchCache
 import com.leovonix.app.data.builtInExtensions
 import com.leovonix.app.data.appScope

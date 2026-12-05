@@ -1,6 +1,9 @@
 package com.leovonix.app.ui
 
 import com.leovonix.app.BuildConfig
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1561,7 +1564,11 @@ private fun LanguageDialog(
         textContentColor = TextSecondary,
         title = { Text(title) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 options.forEach { (code, label) ->
                     Row(
                         modifier = Modifier

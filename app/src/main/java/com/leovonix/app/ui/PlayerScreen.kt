@@ -1174,6 +1174,22 @@ Slider(
                     ) {
                         IconButton(
                             onClick = {
+                                val newPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(newPos)
+                                doubleTapFeedback = "⏪ -10s"
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Replay10,
+                                contentDescription = "Back 10 seconds",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(20.dp))
+                        IconButton(
+                            onClick = {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             },
                             modifier = Modifier
@@ -1186,6 +1202,23 @@ Slider(
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = Midnight,
                                 modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(20.dp))
+                        IconButton(
+                            onClick = {
+                                val newPos = (exoPlayer.currentPosition + 10_000L)
+                                    .coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
+                                exoPlayer.seekTo(newPos)
+                                doubleTapFeedback = "⏭ +10s"
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Forward10,
+                                contentDescription = "Forward 10 seconds",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                     }

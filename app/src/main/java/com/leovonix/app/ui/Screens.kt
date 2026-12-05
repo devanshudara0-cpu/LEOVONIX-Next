@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Article
@@ -393,6 +394,58 @@ private fun HomeScreen(
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item { BrandTopBar(onSettings = onOpenSettings) }
+
+            // Surprise Me card
+            item {
+                var surprisePick by remember { mutableStateOf<Media?>(null) }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppPadding, vertical = 8.dp)
+                        .clickable {
+                            val pool = prefs.cachedMedia()
+                    .distinctBy { it.id }
+                    .filter { it.title.length > 2 }
+                            surprisePick = pool.randomOrNull()
+                        },
+                    color = CardSurface,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = NeonCyan)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Surprise Me", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text("Pick a random title", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                surprisePick?.let { picked ->
+                    AlertDialog(
+                        onDismissRequest = { surprisePick = null },
+                        containerColor = CardSurface,
+                        title = { Text(picked.title, color = TextPrimary) },
+                        text = { Text("${picked.year ?: ""} • ${picked.source}", color = TextSecondary) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val p = picked
+                                surprisePick = null
+                                onOpenMedia(p)
+                            }) { Text("Play Full", color = NeonCyan) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                val pool = prefs.cachedMedia()
+                                    .distinctBy { it.id }.filter { it.title.length > 2 }
+                                surprisePick = pool.randomOrNull()
+                            }) { Text("Pick Another", color = TextSecondary) }
+                        }
+                    )
+                }
+            }
 
             // Binge streak card
             item {

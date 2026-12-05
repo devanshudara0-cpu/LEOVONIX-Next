@@ -1054,6 +1054,8 @@ private fun SettingsScreen(
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showParallelDialog by remember { mutableStateOf(false) }
     var showConnDialog by remember { mutableStateOf(false) }
+    var selectedCategory by rememberSaveable { mutableStateOf("General") }
+    val settingsCategories = listOf("General", "Player", "Language", "Extensions", "Data", "About")
 
     val backupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
@@ -1091,8 +1093,24 @@ private fun SettingsScreen(
             item { SimpleTopBar(title = "Settings", onBack = onBack) }
             item {
                 ProfileCard()
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
             }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppPadding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(settingsCategories) { cat ->
+                        GenreChip(
+                            label = cat,
+                            selected = cat == selectedCategory,
+                            onClick = { selectedCategory = cat }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (selectedCategory == "General" || selectedCategory == "Player") {
             item { SettingsSectionTitle("Playback") }
             item {
                 SettingsSwitchRow(
@@ -1112,6 +1130,8 @@ private fun SettingsScreen(
                     onCheckedChange = prefs::updateDataSaver
                 )
             }
+            }
+            if (selectedCategory == "Extensions") {
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("Extensions")
@@ -1143,6 +1163,8 @@ private fun SettingsScreen(
                     onCheckedChange = prefs::updateHideDeadResults
                 )
             }
+            }
+            if (selectedCategory == "Language") {
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("Language")
@@ -1176,6 +1198,8 @@ private fun SettingsScreen(
                     }
                 )
             }
+            }
+            if (selectedCategory == "Extensions") {
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("Extensions")
@@ -1198,6 +1222,8 @@ private fun SettingsScreen(
                     )
                 }
             }
+            }
+            if (selectedCategory == "Data") {
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("Data")
@@ -1241,6 +1267,8 @@ private fun SettingsScreen(
                     }
                 )
             }
+            }
+            if (selectedCategory == "About") {
             item {
                 Spacer(Modifier.height(12.dp))
                 SettingsSectionTitle("About")
@@ -1285,6 +1313,7 @@ private fun SettingsScreen(
                 )
             }
             item { AboutCard() }
+            }
         }
     }
 

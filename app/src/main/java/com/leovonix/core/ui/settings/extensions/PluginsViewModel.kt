@@ -24,6 +24,8 @@ import com.leovonix.core.utils.Coroutines.ioSafe
 import com.leovonix.core.utils.Coroutines.main
 import com.leovonix.core.utils.Coroutines.runOnMainThread
 import com.leovonix.core.utils.Levenshtein
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.util.Collections
 
@@ -243,18 +245,21 @@ class PluginsViewModel : ViewModel() {
                 return@ioSafe
             }
 
+            val downloadLimiter = Semaphore(4)
             val results = notDownloaded.amap { (_, repo, metadata) ->
-                viewModel?.setDownloading(metadata.url, true)
-                val res = PluginManager.downloadPlugin(
-                    activity,
-                    metadata.url,
-                    metadata.fileHash,
-                    metadata.internalName,
-                    repo.url,
-                    metadata.status != PROVIDER_STATUS_DOWN
-                )
-                viewModel?.setDownloading(metadata.url, false)
-                res
+                downloadLimiter.withPermit {
+                    viewModel?.setDownloading(metadata.url, true)
+                    val res = PluginManager.downloadPlugin(
+                        activity,
+                        metadata.url,
+                        metadata.fileHash,
+                        metadata.internalName,
+                        repo.url,
+                        metadata.status != PROVIDER_STATUS_DOWN
+                    )
+                    viewModel?.setDownloading(metadata.url, false)
+                    res
+                }
             }
 
             main {

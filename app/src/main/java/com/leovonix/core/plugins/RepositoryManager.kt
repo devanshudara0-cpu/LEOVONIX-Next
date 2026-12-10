@@ -226,21 +226,34 @@ object RepositoryManager {
             // Prevent corrupting the plugin file if the operation fails
             val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
 
-            val body = app.get(convertRawGitUrl(pluginUrl)).okhttpResponse.body
+            var downloaded = false
+            var lastError: Throwable? = null
+            for (attempt in 1..2) {
+                try {
+                    val body = app.get(convertRawGitUrl(pluginUrl)).okhttpResponse.body
+                    body.byteStream().use { stream ->
+                        tempFile.outputStream().use { fileStream ->
+                            stream.copyTo(fileStream)
+                        }
+                    }
 
-            body.byteStream().use { body ->
-                tempFile.outputStream().use { fileSteam ->
-                    body.copyTo(fileSteam)
+                    val expected = expectedFileHash?.trim()
+                    if (!expected.isNullOrBlank() && !expected.contains("placeholder", ignoreCase = true)) {
+                        val downloadHash = sha256(tempFile)
+                        if (!expected.equals(downloadHash, ignoreCase = true)) {
+                            tempFile.delete()
+                            throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expected', got: '$downloadHash'.")
+                        }
+                    }
+                    downloaded = true
+                    break
+                } catch (t: Throwable) {
+                    lastError = t
+                    tempFile.delete()
                 }
             }
-
-            val expected = expectedFileHash?.trim()
-            if (!expected.isNullOrBlank() && !expected.contains("placeholder", ignoreCase = true)) {
-                val downloadHash = sha256(tempFile)
-                if (!expected.equals(downloadHash, ignoreCase = true)) {
-                    tempFile.delete()
-                    throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expected', got: '$downloadHash'.")
-                }
+            if (!downloaded) {
+                throw (lastError ?: IllegalStateException("Failed to download '${file.name}'"))
             }
 
             if (file.exists()) {

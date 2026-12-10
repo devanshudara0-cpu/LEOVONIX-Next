@@ -60,7 +60,9 @@ import com.leovonix.core.utils.extractorApis
 import com.leovonix.core.utils.txt
 import dalvik.system.PathClassLoader
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -338,23 +340,26 @@ object PluginManager {
             "Outdated plugins: ${outdatedPlugins.filter { it.isOutdated }}"
         }
 
-        val updatedPlugins = mutableListOf<String>()
+        val updatedPlugins = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val updateLimiter = Semaphore(4)
 
         outdatedPlugins.amap { pluginData ->
-            if (pluginData.isDisabled) {
-                //updatedPlugins.add(activity.getString(R.string.single_plugin_disabled, pluginData.onlineData.second.name))
-                unloadPlugin(pluginData.savedData.filePath)
-            } else if (pluginData.isOutdated) {
-                downloadPlugin(
-                    activity,
-                    pluginData.onlineData.plugin.url,
-                    pluginData.onlineData.plugin.fileHash,
-                    pluginData.savedData.internalName,
-                    File(pluginData.savedData.filePath),
-                    true
-                ).let { success ->
-                    if (success)
-                        updatedPlugins.add(pluginData.onlineData.plugin.name)
+            updateLimiter.withPermit {
+                if (pluginData.isDisabled) {
+                    //updatedPlugins.add(activity.getString(R.string.single_plugin_disabled, pluginData.onlineData.second.name))
+                    unloadPlugin(pluginData.savedData.filePath)
+                } else if (pluginData.isOutdated) {
+                    downloadPlugin(
+                        activity,
+                        pluginData.onlineData.plugin.url,
+                        pluginData.onlineData.plugin.fileHash,
+                        pluginData.savedData.internalName,
+                        File(pluginData.savedData.filePath),
+                        true
+                    ).let { success ->
+                        if (success)
+                            updatedPlugins.add(pluginData.onlineData.plugin.name)
+                    }
                 }
             }
         }
@@ -458,17 +463,23 @@ object PluginManager {
         }
         //Log.i(TAG, "notDownloadedPlugins => ${notDownloadedPlugins.toJson()}")
 
+        val autoDownloadLimiter = Semaphore(4)
         notDownloadedPlugins.amap { pluginData ->
-            downloadPlugin(
-                activity,
-                pluginData.onlineData.plugin.url,
-                pluginData.onlineData.plugin.fileHash,
-                pluginData.savedData.internalName,
-                pluginData.onlineData.repositoryData.url,
-                !pluginData.isDisabled
-            ).let { success ->
-                if (success)
-                    newDownloadPlugins.add(pluginData.onlineData.plugin.name)
+            autoDownloadLimiter.withPermit {
+                downloadPlugin(
+                    activity,
+                    pluginData.onlineData.plugin.url,
+                    pluginData.onlineData.plugin.fileHash,
+                    pluginData.savedData.internalName,
+                    pluginData.onlineData.repositoryData.url,
+                    !pluginData.isDisabled
+                ).let { success ->
+                    if (success) {
+                        synchronized(newDownloadPlugins) {
+                            newDownloadPlugins.add(pluginData.onlineData.plugin.name)
+                        }
+                    }
+                }
             }
         }
 

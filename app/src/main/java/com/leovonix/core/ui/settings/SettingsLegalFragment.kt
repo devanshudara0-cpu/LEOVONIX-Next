@@ -119,7 +119,7 @@ We may update our Privacy Policy from time to time. Any updates will be publishe
 If you have questions or require support:
 - **Email:** devanshudara0@gmail.com
 - **Telegram:** https://t.me/LEOVONIX
-- **Instagram:** https://www.instagram.com/leovonix?dmpr=cnh1amtpczB3MWJu
+- **Instagram:** https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm
 - **GitHub Repository:** https://github.com/devanshudara0-cpu/LEOVONIX-Next
         """.trimIndent()
     }
@@ -146,7 +146,7 @@ In no event shall LEOVONIX or its developers be liable for any direct, indirect,
 For inquiries, feedback, or bug reports:
 - **Email:** devanshudara0@gmail.com
 - **Telegram:** https://t.me/LEOVONIX
-- **Instagram:** https://www.instagram.com/leovonix?dmpr=cnh1amtpczB3MWJu
+- **Instagram:** https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm
 - **Issue Tracker:** https://github.com/devanshudara0-cpu/LEOVONIX-Next/issues
         """.trimIndent()
     }

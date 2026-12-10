@@ -31,6 +31,7 @@ class GamePlayerFragment : Fragment() {
     private lateinit var offlineShimmer: ShimmerFrameLayout
     private var isOnline = true
     private var hasMainFrameLoadError = false
+    private var forceLandscape = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -46,6 +47,7 @@ class GamePlayerFragment : Fragment() {
 
         val gameUrl = arguments?.getString("game_url") ?: ""
         val gameTitle = arguments?.getString("game_title") ?: "Game"
+        forceLandscape = arguments?.getBoolean("force_landscape", false) ?: false
 
         webView = view.findViewById(R.id.webView)
         progressBar = view.findViewById(R.id.progressBar)
@@ -348,7 +350,11 @@ class GamePlayerFragment : Fragment() {
      * Enable screen rotation for gaming
      */
     private fun enableScreenRotation() {
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = if (forceLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
     
     /**

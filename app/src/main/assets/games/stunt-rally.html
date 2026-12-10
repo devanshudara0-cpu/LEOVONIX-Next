@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Neon Stunt Rally</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  @media (orientation: landscape) {
+    .hud { padding: 4px 12px !important; min-height: 38px !important; }
+    .modal-card { padding: 14px 18px !important; }
+    .modal-sub { margin-bottom: 10px !important; font-size: 12px !important; }
+  }
+  .rally-left {
+    position: absolute; bottom: 14px; left: 16px; z-index: 6; pointer-events: auto;
+  }
+  .rally-right {
+    position: absolute; bottom: 14px; right: 16px; z-index: 6;
+    display: flex; gap: 10px; align-items: flex-end; pointer-events: auto;
+  }
+  .pedal-btn {
+    min-width: 86px; height: 64px; border-radius: 16px;
+    border: 2px solid rgba(0,229,255,0.5); background: rgba(10,16,32,0.84);
+    color: #fff; font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
+    cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .pedal-btn.brake { border-color: #ff3d71; color: #ff80ab; }
+  .pedal-btn.gas { border-color: #00e676; color: #69f0ae; min-width: 96px; }
+  .pedal-btn.turbo { border-color: #ffca28; color: #ffca28; min-width: 72px; height: 54px; }
+  .pedal-btn:active { transform: scale(0.94); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">STUNT<span>RALLY</span></div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">SCORE</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">DIST</span><span class="val" id="distVal">0m</span></div>
+      <div class="stat-pill"><span class="lbl">FUEL</span><span class="val" id="fuelVal">100%</span></div>
+      <div class="stat-pill"><span class="lbl">BEST</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions"><button class="icon-btn" id="muteBtn">🔊</button></div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="rally-left">
+      <button class="pedal-btn brake" id="brakeBtn">BRAKE<br><small style="font-size:9px;opacity:.8">BACKFLIP</small></button>
+    </div>
+    <div class="rally-right">
+      <button class="pedal-btn turbo" id="turboBtn">TURBO</button>
+      <button class="pedal-btn gas" id="gasBtn">GAS<br><small style="font-size:9px;opacity:.8">FRONTFLIP</small></button>
+    </div>
+    <div class="overlay" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">NEON STUNT RALLY</div>
+        <div class="modal-sub" id="mSub">Widescreen Monster Buggy Racing! Hold GAS (Right) to climb cyber hills & ramps. Hold BRAKE or GAS in mid-air to pull 360° Frontflips/Backflips (+300)! Grab green fuel cans!</div>
+        <div class="modal-score hidden" id="mScore">0</div>
+        <button class="btn-primary" id="startBtn">LAUNCH RALLY</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const distEl = document.getElementById('distVal');
+  const fuelEl = document.getElementById('fuelVal');
+  const bestEl = document.getElementById('bestVal');
+  const brakeBtn = document.getElementById('brakeBtn');
+  const gasBtn = document.getElementById('gasBtn');
+  const turboBtn = document.getElementById('turboBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  const startBtn = document.getElementById('startBtn');
+
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+  let best = LeoArcade.getBest('stunt_rally');
+  bestEl.textContent = best;
+
+  let ctx, W = 760, H = 360;
+  function resize() { const r = LeoArcade.fitCanvas(canvas); ctx = r.ctx; W = r.w; H = r.h; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const pool = new LeoArcade.ParticlePool();
+  let running = false, score = 0, fuel = 100, turbo = 100, turboActive = 0;
+  let gasHeld = false, brakeHeld = false;
+  let car = { x: 140, y: 120, vx: 0, vy: 0, ang: 0, angVel: 0, grounded: false, airRot: 0, airTime: 0 };
+  let items = [], popups = [], nextItemX = 480;
+
+  function terrainY(wx) {
+    const base = H * 0.68;
+    const diff = Math.min(1.6, 1 + wx * 0.000045);
+    return base
+      - Math.sin(wx * 0.0055) * 42 * diff
+      - Math.sin(wx * 0.013 + 1.2) * 24 * diff
+      - Math.cos(wx * 0.0023) * 32;
+  }
+
+  function terrainSlope(wx) {
+    return (terrainY(wx + 4) - terrainY(wx - 4)) / 8;
+  }
+
+  function addPopup(wx, wy, text, col) { popups.push({ x: wx, y: wy, text, col, life: 1.0 }); }
+
+  function spawnItemsUpTo(maxX) {
+    while (nextItemX < maxX) {
+      const isFuel = nextItemX % 1800 < 220;
+      const gy = terrainY(nextItemX);
+      items.push({ x: nextItemX, y: gy - 34, kind: isFuel ? 'fuel' : 'coin', taken: false });
+      nextItemX += 240;
+    }
+  }
+
+  function start() {
+    score = 0; fuel = 100; turbo = 100; turboActive = 0;
+    car = { x: 140, y: terrainY(140) - 26, vx: 0, vy: 0, ang: 0, angVel: 0, grounded: true, airRot: 0, airTime: 0 };
+    items = []; popups = []; nextItemX = 460;
+    spawnItemsUpTo(1800);
+    scoreEl.textContent = '0'; distEl.textContent = '0m'; fuelEl.textContent = '100%';
+    overlay.classList.add('hidden');
+    running = true;
+    LeoAudio.click();
+  }
+
+  function endGame(reason) {
+    running = false;
+    if (score > best) { best = score; LeoArcade.setBest('stunt_rally', best); bestEl.textContent = best; }
+    mTitle.textContent = reason;
+    mSub.textContent = `Raced ${Math.floor(car.x / 18)}m scoring ${score} stunt points!`;
+    mScore.textContent = score; mScore.classList.remove('hidden');
+    startBtn.textContent = 'RACE AGAIN';
+    overlay.classList.remove('hidden');
+    LeoAudio.lose();
+  }
+
+  function triggerTurbo() {
+    if (!running || turbo < 35 || turboActive > 0) return;
+    turbo -= 45; turboActive = 2.2;
+    LeoAudio.combo(4);
+  }
+
+  function bindHold(btn, setter) {
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); setter(true); });
+    btn.addEventListener('pointerup', () => setter(false));
+    btn.addEventListener('pointercancel', () => setter(false));
+    btn.addEventListener('pointerleave', () => setter(false));
+  }
+  bindHold(gasBtn, v => gasHeld = v);
+  bindHold(brakeBtn, v => brakeHeld = v);
+  turboBtn.addEventListener('pointerdown', e => { e.preventDefault(); triggerTurbo(); });
+  startBtn.addEventListener('click', start);
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'd') gasHeld = true;
+    if (e.key === 'ArrowLeft' || e.key === 'a') brakeHeld = true;
+    if (e.key === ' ') triggerTurbo();
+  });
+  window.addEventListener('keyup', e => {
+    if (e.key === 'ArrowRight' || e.key === 'd') gasHeld = false;
+    if (e.key === 'ArrowLeft' || e.key === 'a') brakeHeld = false;
+  });
+
+  let lastT = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.04, (now - lastT) / 1000);
+    lastT = now;
+
+    if (running) {
+      if (turboActive > 0) {
+        turboActive -= dt;
+        if (car.grounded) car.vx += 560 * dt;
+        pool.burst(car.x - Math.cos(car.ang) * 28, car.y - Math.sin(car.ang) * 28, '#ffca28', 2, 90);
+      } else {
+        turbo = Math.min(100, turbo + dt * 9);
+      }
+
+      if (car.grounded) {
+        const slope = terrainSlope(car.x);
+        const slopeAng = Math.atan(slope);
+        if (gasHeld && fuel > 0) { car.vx += 460 * dt; fuel = Math.max(0, fuel - dt * 4.5); }
+        if (brakeHeld) car.vx -= 340 * dt;
+        car.vx -= Math.sin(slopeAng) * 280 * dt;
+        car.vx *= 0.992;
+        car.vx = Math.max(-140, Math.min(turboActive > 0 ? 740 : 540, car.vx));
+        car.ang += (slopeAng - car.ang) * Math.min(1, dt * 14);
+        car.angVel = 0;
+
+        // Launch check if downhill drop or fast crest
+        const nextGy = terrainY(car.x + car.vx * dt);
+        car.x += car.vx * dt;
+        const curGy = terrainY(car.x) - 24;
+        if (car.y < curGy - 6 && car.vx > 230 && slope > 0.15) {
+          car.grounded = false;
+          car.vy = car.vx * slope * 0.72;
+        } else {
+          car.y = curGy;
+          car.vy = 0;
+        }
+      } else {
+        car.airTime += dt;
+        if (brakeHeld) { car.angVel -= 9.5 * dt; }
+        if (gasHeld) { car.angVel += 9.5 * dt; }
+        car.angVel *= 0.96;
+        car.ang += car.angVel * dt;
+        car.airRot += car.angVel * dt;
+
+        car.vy += 680 * dt;
+        car.x += car.vx * dt;
+        car.y += car.vy * dt;
+
+        const gy = terrainY(car.x) - 24;
+        if (car.y >= gy) {
+          car.y = gy;
+          const slopeAng = Math.atan(terrainSlope(car.x));
+          // Normalize relative angle
+          let rel = ((car.ang - slopeAng) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+          if (Math.abs(rel) > 1.95) {
+            pool.burst(car.x, car.y, '#ff3d71', 28, 220);
+            endGame('CRASHED ON ROOF!');
+            return;
+          }
+          const flips = Math.floor(Math.abs(car.airRot) / (Math.PI * 1.75));
+          if (flips > 0) {
+            const pts = flips * 300;
+            score += pts;
+            addPopup(car.x, car.y - 44, `${flips}X FLIP +${pts}!`, '#ffca28');
+            LeoAudio.combo(4);
+          } else if (car.airTime > 0.7) {
+            score += 100;
+            addPopup(car.x, car.y - 40, 'BIG AIR +100', '#00e5ff');
+            LeoAudio.coin();
+          }
+          car.grounded = true;
+          car.vy = 0;
+          car.airRot = 0;
+          car.airTime = 0;
+        }
+      }
+
+      if (car.grounded && Math.abs(car.vx) < 8 && fuel <= 0) {
+        endGame('OUT OF FUEL!');
+        return;
+      }
+
+      spawnItemsUpTo(car.x + W + 400);
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (!it.taken && Math.hypot(car.x - it.x, car.y - it.y) < 36) {
+          it.taken = true;
+          if (it.kind === 'fuel') {
+            fuel = Math.min(100, fuel + 45);
+            score += 75;
+            addPopup(it.x, it.y - 20, '+FUEL', '#00e676');
+            LeoAudio.coin();
+          } else {
+            score += 50;
+            pool.burst(it.x, it.y, '#ffca28', 8, 100);
+            LeoAudio.coin();
+          }
+        }
+        if (it.x < car.x - 300 || it.taken) items.splice(i, 1);
+      }
+
+      const distM = Math.max(0, Math.floor((car.x - 140) / 18));
+      scoreEl.textContent = score + distM;
+      distEl.textContent = distM + 'm';
+      fuelEl.textContent = Math.ceil(fuel) + '%';
+    }
+
+    const camX = car.x - W * 0.28;
+    ctx.fillStyle = '#060a18'; ctx.fillRect(0, 0, W, H);
+    // Parallax stars/grid
+    ctx.fillStyle = 'rgba(0,229,255,0.18)';
+    for (let s = 0; s < 24; s++) {
+      const sx = ((s * 97 - camX * 0.25) % W + W) % W;
+      const sy = (s * 43) % (H * 0.55);
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+
+    // Terrain fill
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let sx = 0; sx <= W + 12; sx += 12) {
+      ctx.lineTo(sx, terrainY(camX + sx));
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, H * 0.4, 0, H);
+    grad.addColorStop(0, '#102042'); grad.addColorStop(1, '#070d1d');
+    ctx.fillStyle = grad; ctx.fill();
+
+    ctx.beginPath();
+    for (let sx = 0; sx <= W + 12; sx += 12) {
+      const wy = terrainY(camX + sx);
+      if (sx === 0) ctx.moveTo(sx, wy); else ctx.lineTo(sx, wy);
+    }
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.stroke();
+
+    // Items & Buggy in world space
+    ctx.save(); ctx.translate(-camX, 0);
+    for (const it of items) {
+      if (it.kind === 'fuel') {
+        ctx.fillStyle = '#00e676'; ctx.fillRect(it.x - 10, it.y - 13, 20, 26);
+        ctx.fillStyle = '#04120c'; ctx.font = '800 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText('F', it.x, it.y + 4);
+      } else {
+        ctx.fillStyle = '#ffca28'; ctx.beginPath(); ctx.arc(it.x, it.y, 10, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Monster Buggy
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(car.ang);
+    ctx.fillStyle = turboActive > 0 ? '#ffab00' : '#00e5ff';
+    ctx.beginPath(); ctx.roundRect(-28, -14, 56, 18, 6); ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath(); ctx.roundRect(-14, -24, 28, 12, 5); ctx.fill();
+    // Wheels
+    ctx.fillStyle = '#0f172a'; ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(-18, 10, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(18, 10, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    pool.updateAndDraw(ctx, dt);
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      p.y -= dt * 36; p.life -= dt;
+      ctx.fillStyle = p.col; ctx.globalAlpha = Math.max(0, p.life);
+      ctx.font = '800 15px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.globalAlpha = 1;
+      if (p.life <= 0) popups.splice(i, 1);
+    }
+    ctx.restore();
+    turboBtn.style.opacity = turbo >= 35 ? '1' : '0.45';
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

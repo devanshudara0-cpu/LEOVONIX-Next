@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Shadow Gunner: Blitz</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  @media (orientation: landscape) {
+    .hud { padding: 4px 12px !important; min-height: 38px !important; }
+    .modal-card { padding: 14px 18px !important; }
+    .modal-sub { margin-bottom: 10px !important; font-size: 12px !important; }
+  }
+  .weapon-pill {
+    position: absolute; top: 10px; left: 14px; z-index: 6;
+    padding: 5px 11px; border-radius: 10px;
+    background: rgba(10,16,32,0.82); border: 1px solid rgba(0,229,255,0.38);
+    color: #00e5ff; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; pointer-events: none;
+  }
+  .blitz-right {
+    position: absolute; bottom: 14px; right: 16px; z-index: 6;
+    display: flex; align-items: flex-end; gap: 10px; pointer-events: auto;
+  }
+  .act-btn {
+    width: 60px; height: 60px; border-radius: 50%;
+    border: 2px solid #00e5ff; background: rgba(10,16,32,0.82);
+    color: #fff; font-weight: 800; font-size: 11px;
+    cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .act-btn.nuke { border-color: #ffca28; color: #ffca28; }
+  .act-btn.fire {
+    width: 78px; height: 78px; border-color: #ff3d71; font-size: 13px;
+    background: radial-gradient(circle at 35% 35%, rgba(255,61,113,0.52), rgba(130,14,45,0.9));
+    box-shadow: 0 0 20px rgba(255,61,113,0.45);
+  }
+  .act-btn:active { transform: scale(0.92); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">GUN<span>BLITZ</span></div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">SCORE</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">WAVE</span><span class="val" id="waveVal">1</span></div>
+      <div class="stat-pill"><span class="lbl">HP</span><span class="val" id="hpVal">100</span></div>
+      <div class="stat-pill"><span class="lbl">BEST</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions"><button class="icon-btn" id="muteBtn">🔊</button></div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="weapon-pill" id="wepPill">AR-90 RIFLE</div>
+    <div class="blitz-right">
+      <button class="act-btn" id="dashBtn">DASH</button>
+      <button class="act-btn nuke" id="fragBtn">FRAG</button>
+      <button class="act-btn fire" id="fireBtn">AUTO</button>
+    </div>
+    <div class="overlay" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">SHADOW GUNNER</div>
+        <div class="modal-sub" id="mSub">Widescreen Twin-Thumb Arena! Left thumb = BGMI movement stick. Right side = hold FIRE/AUTO, trigger DASH, or drop FRAG grenades! Pick up Shotgun, Plasma Rail & Medkits!</div>
+        <div class="modal-score hidden" id="mScore">0</div>
+        <button class="btn-primary" id="startBtn">ENTER ARENA</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const waveEl = document.getElementById('waveVal');
+  const hpEl = document.getElementById('hpVal');
+  const bestEl = document.getElementById('bestVal');
+  const wepPill = document.getElementById('wepPill');
+  const dashBtn = document.getElementById('dashBtn');
+  const fragBtn = document.getElementById('fragBtn');
+  const fireBtn = document.getElementById('fireBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  const startBtn = document.getElementById('startBtn');
+
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+  let best = LeoArcade.getBest('gun_blitz');
+  bestEl.textContent = best;
+
+  let ctx, W = 760, H = 360;
+  function resize() { const r = LeoArcade.fitCanvas(canvas); ctx = r.ctx; W = r.w; H = r.h; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const pool = new LeoArcade.ParticlePool();
+  const WEAPONS = {
+    AR: { name: 'AR-90 RIFLE', rate: 0.15, color: '#00e5ff', dmg: 1, speed: 600 },
+    SHOTGUN: { name: 'SHOTGUN X5', rate: 0.40, color: '#ffca28', dmg: 1, speed: 520 },
+    RAIL: { name: 'PLASMA RAIL', rate: 0.34, color: '#ff3d71', dmg: 3, speed: 840 }
+  };
+
+  let running = false, score = 0, wave = 1, killsInWave = 0, autoFire = true;
+  let player = { x: 380, y: 180, r: 14, hp: 100, angle: 0, wep: 'AR', wepT: 0, dashCd: 0, fragCd: 0, inv: 0 };
+  let bullets = [], enemies = [], pickups = [], frags = [];
+  let joy = { active: false, id: null, sx: 0, sy: 0, cx: 0, cy: 0 };
+  let fireHeld = false, fireTimer = 0, spawnTimer = 0;
+  const keys = {};
+
+  function setWeapon(w) {
+    player.wep = w;
+    player.wepT = w === 'AR' ? 0 : 12;
+    wepPill.textContent = WEAPONS[w].name;
+  }
+
+  function start() {
+    score = 0; wave = 1; killsInWave = 0; autoFire = true;
+    fireBtn.textContent = 'AUTO';
+    player = { x: W / 2, y: H / 2, r: 14, hp: 100, angle: 0, wep: 'AR', wepT: 0, dashCd: 0, fragCd: 0, inv: 0 };
+    bullets = []; enemies = []; pickups = []; frags = [];
+    setWeapon('AR');
+    scoreEl.textContent = '0'; waveEl.textContent = '1'; hpEl.textContent = '100';
+    overlay.classList.add('hidden');
+    running = true;
+    LeoAudio.click();
+  }
+
+  function endGame() {
+    running = false;
+    if (score > best) { best = score; LeoArcade.setBest('gun_blitz', best); bestEl.textContent = best; }
+    mTitle.textContent = 'OPERATIVE DOWN';
+    mSub.textContent = `Fought through Wave ${wave} for ${score} points!`;
+    mScore.textContent = score; mScore.classList.remove('hidden');
+    startBtn.textContent = 'RETRY BLITZ';
+    overlay.classList.remove('hidden');
+    LeoAudio.lose();
+  }
+
+  function doDash() {
+    if (!running || player.dashCd > 0) return;
+    player.dashCd = 1.4; player.inv = 0.28;
+    player.x = Math.max(20, Math.min(W - 20, player.x + Math.cos(player.angle) * 95));
+    player.y = Math.max(20, Math.min(H - 20, player.y + Math.sin(player.angle) * 95));
+    pool.burst(player.x, player.y, '#00e5ff', 16, 150);
+    LeoAudio.click();
+  }
+
+  function doFrag() {
+    if (!running || player.fragCd > 0) return;
+    player.fragCd = 3.2;
+    frags.push({ x: player.x, y: player.y, vx: Math.cos(player.angle) * 280, vy: Math.sin(player.angle) * 280, t: 0.65 });
+    LeoAudio.shoot();
+  }
+
+  function spawnEnemy() {
+    const edge = Math.floor(Math.random() * 4);
+    let x = 0, y = 0;
+    if (edge === 0) { x = Math.random() * W; y = -20; }
+    else if (edge === 1) { x = W + 20; y = Math.random() * H; }
+    else if (edge === 2) { x = Math.random() * W; y = H + 20; }
+    else { x = -20; y = Math.random() * H; }
+
+    const isBoss = killsInWave >= 10 && wave % 3 === 0 && !enemies.some(e => e.boss);
+    const heavy = !isBoss && Math.random() < Math.min(0.4, wave * 0.06);
+    enemies.push({
+      x, y,
+      r: isBoss ? 24 : (heavy ? 16 : 12),
+      hp: isBoss ? 14 + wave * 2 : (heavy ? 3 + Math.floor(wave / 3) : 1),
+      speed: isBoss ? 72 : (heavy ? 88 : 120 + Math.min(75, wave * 6)),
+      color: isBoss ? '#ff3d71' : (heavy ? '#b388ff' : '#ff6e40'),
+      boss: isBoss
+    });
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (!running) return;
+    joy = { active: true, id: e.pointerId, sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    joy.cx = e.clientX; joy.cy = e.clientY;
+  });
+  canvas.addEventListener('pointerup', e => { if (e.pointerId === joy.id) joy.active = false; });
+  canvas.addEventListener('pointercancel', () => { joy.active = false; });
+
+  dashBtn.addEventListener('pointerdown', e => { e.preventDefault(); doDash(); });
+  fragBtn.addEventListener('pointerdown', e => { e.preventDefault(); doFrag(); });
+  fireBtn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    autoFire = !autoFire;
+    fireBtn.textContent = autoFire ? 'AUTO' : 'FIRE';
+    fireHeld = true;
+  });
+  fireBtn.addEventListener('pointerup', () => { fireHeld = false; });
+  startBtn.addEventListener('click', start);
+
+  window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key === ' ') doDash();
+    if (e.key === 'g' || e.key === 'e') doFrag();
+  });
+  window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  let lastT = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    if (running) {
+      let mx = 0, my = 0;
+      if (joy.active) {
+        const dx = joy.cx - joy.sx, dy = joy.cy - joy.sy;
+        const len = Math.hypot(dx, dy);
+        if (len > 6) { mx = dx / len; my = dy / len; }
+      }
+      if (keys['a'] || keys['arrowleft']) mx -= 1;
+      if (keys['d'] || keys['arrowright']) mx += 1;
+      if (keys['w'] || keys['arrowup']) my -= 1;
+      if (keys['s'] || keys['arrowdown']) my += 1;
+      const mlen = Math.hypot(mx, my);
+      if (mlen > 1) { mx /= mlen; my /= mlen; }
+
+      player.x = Math.max(20, Math.min(W - 20, player.x + mx * 225 * dt));
+      player.y = Math.max(20, Math.min(H - 20, player.y + my * 225 * dt));
+      if (mlen > 0.1 && enemies.length === 0) player.angle = Math.atan2(my, mx);
+
+      if (player.dashCd > 0) player.dashCd = Math.max(0, player.dashCd - dt);
+      if (player.fragCd > 0) player.fragCd = Math.max(0, player.fragCd - dt);
+      if (player.inv > 0) player.inv -= dt;
+      if (player.wepT > 0) { player.wepT -= dt; if (player.wepT <= 0) setWeapon('AR'); }
+
+      let nearest = null, bestD = 99999;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - player.x, e.y - player.y);
+        if (d < bestD) { bestD = d; nearest = e; }
+      }
+      if (nearest) player.angle = Math.atan2(nearest.y - player.y, nearest.x - player.x);
+
+      fireTimer -= dt;
+      if ((autoFire || fireHeld) && nearest && fireTimer <= 0) {
+        const w = WEAPONS[player.wep];
+        fireTimer = w.rate;
+        LeoAudio.shoot();
+        if (player.wep === 'SHOTGUN') {
+          for (let a = -2; a <= 2; a++) {
+            const ang = player.angle + a * 0.13;
+            bullets.push({ x: player.x, y: player.y, vx: Math.cos(ang) * w.speed, vy: Math.sin(ang) * w.speed, dmg: w.dmg, color: w.color, pierce: false });
+          }
+        } else {
+          bullets.push({ x: player.x, y: player.y, vx: Math.cos(player.angle) * w.speed, vy: Math.sin(player.angle) * w.speed, dmg: w.dmg, color: w.color, pierce: player.wep === 'RAIL' });
+        }
+      }
+
+      for (let i = frags.length - 1; i >= 0; i--) {
+        const f = frags[i];
+        f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= 0.96; f.vy *= 0.96; f.t -= dt;
+        if (f.t <= 0) {
+          LeoAudio.explode();
+          pool.burst(f.x, f.y, '#ffca28', 28, 220); pool.burst(f.x, f.y, '#ff3d71', 18, 170);
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            const e = enemies[j];
+            if (Math.hypot(e.x - f.x, e.y - f.y) < 115) {
+              e.hp -= 5;
+              if (e.hp <= 0) {
+                score += e.boss ? 500 : 75; killsInWave++;
+                enemies.splice(j, 1);
+                if (killsInWave >= 12 + wave * 2) { wave++; killsInWave = 0; waveEl.textContent = wave; }
+              }
+            }
+          }
+          scoreEl.textContent = score;
+          frags.splice(i, 1);
+        }
+      }
+
+      spawnTimer -= dt;
+      if (spawnTimer <= 0 && enemies.length < 15 + wave * 2) {
+        spawnEnemy();
+        spawnTimer = Math.max(0.25, 1.0 - wave * 0.06);
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) { bullets.splice(i, 1); continue; }
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const e = enemies[j];
+          if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + 5) {
+            e.hp -= b.dmg;
+            pool.burst(b.x, b.y, b.color, 5, 80);
+            if (!b.pierce) bullets.splice(i, 1);
+            if (e.hp <= 0) {
+              pool.burst(e.x, e.y, e.color, e.boss ? 28 : 14, 170);
+              LeoAudio.explode();
+              score += e.boss ? 500 : 60; killsInWave++;
+              if (killsInWave >= 12 + wave * 2) { wave++; killsInWave = 0; waveEl.textContent = wave; }
+              if (Math.random() < 0.22) {
+                const types = ['SHOTGUN', 'RAIL', 'MED'];
+                pickups.push({ x: e.x, y: e.y, type: types[Math.floor(Math.random() * types.length)], t: 10 });
+              }
+              enemies.splice(j, 1);
+              scoreEl.textContent = score;
+            } else LeoAudio.hit();
+            if (!b.pierce) break;
+          }
+        }
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const ang = Math.atan2(player.y - e.y, player.x - e.x);
+        e.x += Math.cos(ang) * e.speed * dt; e.y += Math.sin(ang) * e.speed * dt;
+        if (Math.hypot(player.x - e.x, player.y - e.y) < player.r + e.r && player.inv <= 0) {
+          player.hp = Math.max(0, player.hp - (e.boss ? 25 : 15));
+          player.inv = 0.55; hpEl.textContent = player.hp;
+          LeoAudio.hit(); pool.burst(player.x, player.y, '#ff3d71', 12, 140);
+          if (player.hp <= 0) { endGame(); return; }
+        }
+      }
+
+      for (let i = pickups.length - 1; i >= 0; i--) {
+        const p = pickups[i]; p.t -= dt;
+        if (Math.hypot(player.x - p.x, player.y - p.y) < player.r + 16) {
+          LeoAudio.coin();
+          if (p.type === 'MED') { player.hp = Math.min(100, player.hp + 30); hpEl.textContent = player.hp; }
+          else setWeapon(p.type);
+          pickups.splice(i, 1);
+        } else if (p.t <= 0) pickups.splice(i, 1);
+      }
+    }
+
+    ctx.fillStyle = '#070c1a'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(0,229,255,0.06)'; ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    for (const p of pickups) {
+      ctx.save(); ctx.translate(p.x, p.y);
+      ctx.fillStyle = p.type === 'MED' ? '#00e676' : (p.type === 'RAIL' ? '#ff3d71' : '#ffca28');
+      ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#040812'; ctx.font = '800 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(p.type === 'MED' ? '+' : p.type[0], 0, 1);
+      ctx.restore();
+    }
+
+    for (const f of frags) {
+      ctx.fillStyle = '#ffca28'; ctx.beginPath(); ctx.arc(f.x, f.y, 7, 0, Math.PI * 2); ctx.fill();
+    }
+
+    for (const b of bullets) {
+      ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, b.pierce ? 5 : 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    for (const e of enemies) {
+      ctx.save(); ctx.translate(e.x, e.y);
+      ctx.fillStyle = e.color; ctx.beginPath(); ctx.arc(0, 0, e.r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ffffff44'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(player.x, player.y); ctx.rotate(player.angle);
+    ctx.fillStyle = player.inv > 0 ? '#ffffff' : '#00e5ff';
+    ctx.beginPath(); ctx.arc(0, 0, player.r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#eaf2ff'; ctx.fillRect(6, -3.5, 16, 7);
+    ctx.restore();
+
+    if (joy.active) {
+      ctx.strokeStyle = 'rgba(0,229,255,0.28)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(joy.sx, joy.sy, 30, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(joy.cx, joy.cy, 12, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,229,255,0.45)'; ctx.fill();
+    }
+
+    pool.updateAndDraw(ctx, dt);
+    dashBtn.style.opacity = player.dashCd > 0 ? '0.45' : '1';
+    fragBtn.style.opacity = player.fragCd > 0 ? '0.45' : '1';
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

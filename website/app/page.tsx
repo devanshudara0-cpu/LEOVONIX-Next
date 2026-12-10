@@ -178,7 +178,7 @@ export default function Home() {
             Telegram Channel
           </Link>
           <Link
-            href="https://www.instagram.com/leovonix?dmpr=cnh1amtpczB3MWJu"
+            href="https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm"
             className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-[#0D1526] border border-[#2C3E5E] text-white font-bold hover:border-[#00E5FF]/60 transition-all"
           >
             Instagram

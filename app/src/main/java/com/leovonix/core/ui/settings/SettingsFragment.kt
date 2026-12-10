@@ -468,7 +468,7 @@ class SettingsFragment : BaseFragment<MainSettingsBinding>(
         }
 
         instagramButton.setOnClickListener {
-            openUrl("https://www.instagram.com/leovonix?dmpr=cnh1amtpczB3MWJu")
+            openUrl("https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm")
             dialog.dismiss()
         }
 

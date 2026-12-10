@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Apex Highway Chase</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  @media (orientation: landscape) {
+    .hud { padding: 4px 12px !important; min-height: 38px !important; }
+    .modal-card { padding: 14px 18px !important; }
+    .modal-sub { margin-bottom: 10px !important; font-size: 12px !important; }
+  }
+  .steer-pad {
+    position: absolute; bottom: 14px; left: 16px; z-index: 6;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: auto;
+  }
+  .car-right {
+    position: absolute; bottom: 14px; right: 16px; z-index: 6;
+    display: flex; gap: 10px; align-items: flex-end; pointer-events: auto;
+  }
+  .car-btn {
+    min-width: 70px; height: 54px; padding: 0 12px; border-radius: 14px;
+    border: 1.5px solid rgba(0,229,255,0.48); background: rgba(10,16,32,0.84);
+    color: #fff; font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
+    cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .car-btn.nitro { border-color: #ffca28; color: #ffca28; height: 64px; min-width: 78px; }
+  .car-btn.emp { border-color: #b388ff; color: #b388ff; height: 54px; }
+  .car-btn:active { transform: scale(0.93); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">APEX<span>CHASE</span></div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">SCORE</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">NITRO</span><span class="val" id="nitroVal">100%</span></div>
+      <div class="stat-pill"><span class="lbl">ARMOR</span><span class="val" id="hpVal">3</span></div>
+      <div class="stat-pill"><span class="lbl">BEST</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions"><button class="icon-btn" id="muteBtn">🔊</button></div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="steer-pad">
+      <button class="car-btn" id="upBtn">▲ UP</button>
+      <button class="car-btn" id="dnBtn">▼ DOWN</button>
+    </div>
+    <div class="car-right">
+      <button class="car-btn emp" id="empBtn">EMP SHOCK</button>
+      <button class="car-btn nitro" id="nitroBtn">NITRO</button>
+    </div>
+    <div class="overlay" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">APEX HIGHWAY CHASE</div>
+        <div class="modal-sub" id="mSub">Widescreen 5-Lane Interceptor Pursuit! Drag vertically or tap UP / DOWN to weave lanes at 250 km/h. Smash police interceptors with NITRO or zap spikes with EMP SHOCK!</div>
+        <div class="modal-score hidden" id="mScore">0</div>
+        <button class="btn-primary" id="startBtn">IGNITE ENGINE</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const nitroEl = document.getElementById('nitroVal');
+  const hpEl = document.getElementById('hpVal');
+  const bestEl = document.getElementById('bestVal');
+  const upBtn = document.getElementById('upBtn');
+  const dnBtn = document.getElementById('dnBtn');
+  const nitroBtn = document.getElementById('nitroBtn');
+  const empBtn = document.getElementById('empBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  const startBtn = document.getElementById('startBtn');
+
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+  let best = LeoArcade.getBest('nitro_chase');
+  bestEl.textContent = best;
+
+  let ctx, W = 760, H = 360;
+  function resize() { const r = LeoArcade.fitCanvas(canvas); ctx = r.ctx; W = r.w; H = r.h; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const pool = new LeoArcade.ParticlePool();
+  const LANES = 5;
+  let running = false, score = 0, hp = 3, nitro = 100, empReady = 1, nitroActive = 0;
+  let py = 0.5, targetLane = 2, speed = 440, stripeOffset = 0, inv = 0;
+  let objs = [], copSiren = 0, empWave = 0, spawnT = 0;
+  const keys = {};
+
+  function laneCenter(l) { return 0.14 + ((l + 0.5) / LANES) * 0.72; }
+
+  function start() {
+    score = 0; hp = 3; nitro = 100; empReady = 1; nitroActive = 0; inv = 0;
+    targetLane = 2; py = laneCenter(targetLane); speed = 440; objs = []; empWave = 0;
+    scoreEl.textContent = '0'; nitroEl.textContent = '100%'; hpEl.textContent = '3';
+    overlay.classList.add('hidden');
+    running = true;
+    LeoAudio.click();
+  }
+
+  function endGame() {
+    running = false;
+    if (score > best) { best = score; LeoArcade.setBest('nitro_chase', best); bestEl.textContent = best; }
+    mTitle.textContent = 'BUSTED / WRECKED';
+    mSub.textContent = `Outran the cyber squad across ${Math.floor(score)} highway points!`;
+    mScore.textContent = score; mScore.classList.remove('hidden');
+    startBtn.textContent = 'RACE AGAIN';
+    overlay.classList.remove('hidden');
+    LeoAudio.lose();
+  }
+
+  function shiftLane(d) {
+    if (!running) return;
+    targetLane = Math.max(0, Math.min(LANES - 1, targetLane + d));
+    LeoAudio.click();
+  }
+
+  function triggerNitro() {
+    if (!running || nitro < 35 || nitroActive > 0) return;
+    nitro = Math.max(0, nitro - 45);
+    nitroActive = 2.6;
+    LeoAudio.combo(4);
+  }
+
+  function triggerEmp() {
+    if (!running || empReady < 1) return;
+    empReady = 0; empWave = 1; LeoAudio.explode();
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i];
+      if (o.kind === 'cop' || o.kind === 'spike') {
+        pool.burst(o.x, o.y * H, '#b388ff', 18, 200);
+        score += 120; objs.splice(i, 1);
+      }
+    }
+  }
+
+  function spawnObj() {
+    const l = Math.floor(Math.random() * LANES);
+    const ly = laneCenter(l);
+    const r = Math.random();
+    if (r < 0.25) objs.push({ kind: 'orb', x: W + 40, y: ly, w: 22, h: 22, vx: 0, lane: l });
+    else if (r < 0.34) objs.push({ kind: 'wrench', x: W + 40, y: ly, w: 24, h: 24, vx: 0, lane: l });
+    else if (r < 0.62) objs.push({ kind: 'cop', x: W + 60, y: ly, w: 62, h: 30, vx: 125, lane: l });
+    else if (r < 0.85) objs.push({ kind: 'traffic', x: W + 60, y: ly, w: 56, h: 28, vx: 75, lane: l });
+    else objs.push({ kind: 'spike', x: W + 40, y: ly, w: 14, h: 42, vx: 0, lane: l });
+  }
+
+  let dragId = null;
+  canvas.addEventListener('pointerdown', e => {
+    if (!running) return;
+    dragId = e.pointerId;
+    const rect = canvas.getBoundingClientRect();
+    const relY = (e.clientY - rect.top) / rect.height;
+    targetLane = Math.max(0, Math.min(LANES - 1, Math.floor(((relY - 0.14) / 0.72) * LANES)));
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!running || e.pointerId !== dragId) return;
+    const rect = canvas.getBoundingClientRect();
+    const relY = (e.clientY - rect.top) / rect.height;
+    targetLane = Math.max(0, Math.min(LANES - 1, Math.floor(((relY - 0.14) / 0.72) * LANES)));
+  });
+  canvas.addEventListener('pointerup', () => { dragId = null; });
+
+  upBtn.addEventListener('pointerdown', e => { e.preventDefault(); shiftLane(-1); });
+  dnBtn.addEventListener('pointerdown', e => { e.preventDefault(); shiftLane(1); });
+  nitroBtn.addEventListener('pointerdown', e => { e.preventDefault(); triggerNitro(); });
+  empBtn.addEventListener('pointerdown', e => { e.preventDefault(); triggerEmp(); });
+  startBtn.addEventListener('click', start);
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'w') shiftLane(-1);
+    if (e.key === 'ArrowDown' || e.key === 's') shiftLane(1);
+    if (e.key === ' ') triggerNitro();
+    if (e.key === 'e') triggerEmp();
+  });
+
+  function drawCarH(cx, cy, w, h, bodyCol, isCop, isPlayer) {
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 8); ctx.fill();
+    ctx.fillStyle = '#071124';
+    ctx.fillRect(-w * 0.1, -h * 0.36, w * 0.28, h * 0.72);
+    if (isPlayer) {
+      ctx.fillStyle = nitroActive > 0 ? '#ffca28' : '#00e5ff';
+      ctx.fillRect(-w * 0.52, -h * 0.32, 7, h * 0.2);
+      ctx.fillRect(-w * 0.52, h * 0.12, 7, h * 0.2);
+    }
+    if (isCop) {
+      const s = Math.sin(copSiren * 16) > 0;
+      ctx.fillStyle = s ? '#ff1744' : '#00b0ff'; ctx.fillRect(-4, -h * 0.35, 6, h * 0.35);
+      ctx.fillStyle = s ? '#00b0ff' : '#ff1744'; ctx.fillRect(-4, 0, 6, h * 0.35);
+    }
+    ctx.restore();
+  }
+
+  let lastT = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    if (running) {
+      copSiren += dt;
+      const goalY = laneCenter(targetLane);
+      py += (goalY - py) * Math.min(1, dt * 15);
+
+      const boostMult = nitroActive > 0 ? 1.85 : 1;
+      if (nitroActive > 0) {
+        nitroActive -= dt;
+        pool.burst(W * 0.22 - 36, py * H + (Math.random() - 0.5) * 10, '#ffca28', 2, 120);
+      } else {
+        nitro = Math.min(100, nitro + dt * 7);
+      }
+      empReady = Math.min(1, empReady + dt * 0.14);
+      if (inv > 0) inv -= dt;
+      if (empWave > 0) empWave = Math.max(0, empWave - dt * 2.5);
+
+      const curSpeed = (speed + Math.min(280, score * 0.04)) * boostMult;
+      stripeOffset = (stripeOffset + curSpeed * dt) % 64;
+      score += Math.floor(dt * 26 * boostMult);
+      scoreEl.textContent = score; nitroEl.textContent = Math.floor(nitro) + '%';
+      empBtn.style.opacity = empReady >= 1 ? '1' : '0.45';
+
+      spawnT -= dt * boostMult;
+      if (spawnT <= 0) { spawnObj(); spawnT = Math.max(0.24, 0.65 - score * 0.00004); }
+
+      const carX = W * 0.22, carY = py * H;
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i];
+        o.x -= (curSpeed - o.vx) * dt;
+        if (o.kind === 'cop') {
+          const dy = py - o.y;
+          o.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.14 * dt);
+        }
+        const oy = o.y * H;
+        if (Math.abs(o.x - carX) < (o.w + 54) * 0.5 && Math.abs(oy - carY) < (o.h + 26) * 0.5) {
+          if (o.kind === 'orb') {
+            score += 80; nitro = Math.min(100, nitro + 18);
+            LeoAudio.coin(); pool.burst(o.x, oy, '#00e5ff', 10, 120);
+            objs.splice(i, 1); continue;
+          }
+          if (o.kind === 'wrench') {
+            hp = Math.min(4, hp + 1); hpEl.textContent = hp;
+            LeoAudio.coin(); pool.burst(o.x, oy, '#00e676', 12, 120);
+            objs.splice(i, 1); continue;
+          }
+          if (nitroActive > 0) {
+            score += 180; LeoAudio.explode();
+            pool.burst(o.x, oy, '#ffca28', 22, 210);
+            objs.splice(i, 1); continue;
+          }
+          if (inv <= 0) {
+            hp--; hpEl.textContent = Math.max(0, hp); inv = 1.1;
+            LeoAudio.hit(); pool.burst(carX, carY, '#ff3d71', 18, 170);
+            objs.splice(i, 1);
+            if (hp <= 0) { endGame(); return; }
+          }
+        }
+        if (o.x < -80) objs.splice(i, 1);
+      }
+    }
+
+    ctx.fillStyle = '#070b17'; ctx.fillRect(0, 0, W, H);
+    const roadT = H * 0.14, roadH = H * 0.72;
+    ctx.fillStyle = '#11182c'; ctx.fillRect(0, roadT, W, roadH);
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(0, roadT - 3, W, 3); ctx.fillRect(0, roadT + roadH, W, 3);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 3;
+    for (let l = 1; l < LANES; l++) {
+      const ly = roadT + (roadH * l) / LANES;
+      for (let x = W + 64 - stripeOffset; x > -64; x -= 64) {
+        ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x - 34, ly); ctx.stroke();
+      }
+    }
+
+    for (const o of objs) {
+      const oy = o.y * H;
+      if (o.kind === 'orb') {
+        ctx.fillStyle = '#00e5ff'; ctx.beginPath(); ctx.arc(o.x, oy, 10, 0, Math.PI * 2); ctx.fill();
+      } else if (o.kind === 'wrench') {
+        ctx.fillStyle = '#00e676'; ctx.beginPath(); ctx.arc(o.x, oy, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#05101e'; ctx.font = '800 13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('+', o.x, oy + 4);
+      } else if (o.kind === 'spike') {
+        ctx.fillStyle = '#ff3d71'; ctx.fillRect(o.x - 5, oy - 21, 10, 42);
+      } else if (o.kind === 'cop') {
+        drawCarH(o.x, oy, 62, 30, '#1e293b', true, false);
+      } else {
+        drawCarH(o.x, oy, 56, 28, '#64748b', false, false);
+      }
+    }
+
+    if (!(inv > 0 && Math.floor(inv * 14) % 2)) {
+      drawCarH(W * 0.22, py * H, 66, 32, nitroActive > 0 ? '#ffab00' : '#00e5ff', false, true);
+    }
+
+    if (empWave > 0) {
+      ctx.strokeStyle = `rgba(179,136,255,${empWave})`; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(W * 0.22, py * H, (1 - empWave) * W * 0.85, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    pool.updateAndDraw(ctx, dt);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

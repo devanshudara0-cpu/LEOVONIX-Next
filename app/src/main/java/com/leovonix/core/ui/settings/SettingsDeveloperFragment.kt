@@ -96,7 +96,7 @@ class SettingsDeveloperFragment : BaseFragment<FragmentDeveloperBinding>(
                     openUrl("https://t.me/LEOVONIX")
                 }
                 settingsInstagram.setOnClickListener {
-                    openUrl("https://www.instagram.com/leovonix?dmpr=cnh1amtpczB3MWJu")
+                    openUrl("https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm")
                 }
 
                 settingsGithub.setOnClickListener {

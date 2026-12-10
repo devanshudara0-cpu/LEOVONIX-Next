@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Cyber Blade: Katana Rush</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  @media (orientation: landscape) {
+    .hud { padding: 4px 12px !important; min-height: 38px !important; }
+    .modal-card { padding: 14px 18px !important; }
+    .modal-sub { margin-bottom: 10px !important; font-size: 12px !important; }
+  }
+  .fury-btn {
+    position: absolute; bottom: 14px; right: 16px; z-index: 6;
+    min-width: 96px; height: 48px; padding: 0 14px; border-radius: 14px;
+    border: 2px solid #b388ff; background: rgba(16,10,36,0.86);
+    color: #e0b0ff; font-weight: 800; font-size: 12px; letter-spacing: 0.6px;
+    cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .fury-btn.ready {
+    border-color: #ff3d71; background: rgba(255,61,113,0.28); color: #fff;
+    box-shadow: 0 0 20px rgba(255,61,113,0.5);
+  }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">CYBER<span>BLADE</span></div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">SCORE</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">FURY</span><span class="val" id="furyVal">0%</span></div>
+      <div class="stat-pill"><span class="lbl">LIVES</span><span class="val" id="livesVal">3</span></div>
+      <div class="stat-pill"><span class="lbl">BEST</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions"><button class="icon-btn" id="muteBtn">🔊</button></div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <button class="fury-btn" id="furyBtn">SLOW-MO: 0%</button>
+    <div class="overlay" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">CYBER BLADE</div>
+        <div class="modal-sub" id="mSub">Widescreen Katana Slasher! Swipe fast across glowing cyber orbs & energy prisms to slice combos (+Bonus). NEVER slice red spiked plasma bombs! Activate SLOW-MO at 100% Fury!</div>
+        <div class="modal-score hidden" id="mScore">0</div>
+        <button class="btn-primary" id="startBtn">UNSHEATHE BLADE</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const furyEl = document.getElementById('furyVal');
+  const livesEl = document.getElementById('livesVal');
+  const bestEl = document.getElementById('bestVal');
+  const furyBtn = document.getElementById('furyBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  const startBtn = document.getElementById('startBtn');
+
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+  let best = LeoArcade.getBest('cyber_blade');
+  bestEl.textContent = best;
+
+  let ctx, W = 760, H = 360;
+  function resize() { const r = LeoArcade.fitCanvas(canvas); ctx = r.ctx; W = r.w; H = r.h; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const pool = new LeoArcade.ParticlePool();
+  const COLORS = ['#00e5ff', '#00e676', '#ffca28', '#b388ff'];
+  let running = false, score = 0, lives = 3, fury = 0, slowMo = 0;
+  let targets = [], halves = [], trail = [], popups = [], spawnT = 0, slashing = false;
+  let lastPt = null, sliceCount = 0;
+
+  function addPopup(x, y, text, color) { popups.push({ x, y, text, color, life: 0.85 }); }
+
+  function updateFuryUi() {
+    furyEl.textContent = Math.floor(fury) + '%';
+    furyBtn.textContent = slowMo > 0 ? 'SLOW-MO ACTIVE!' : (fury >= 100 ? 'ACTIVATE SLOW-MO!' : `SLOW-MO: ${Math.floor(fury)}%`);
+    furyBtn.classList.toggle('ready', fury >= 100 || slowMo > 0);
+  }
+
+  function start() {
+    score = 0; lives = 3; fury = 0; slowMo = 0;
+    targets = []; halves = []; trail = []; popups = [];
+    scoreEl.textContent = '0'; livesEl.textContent = '3'; updateFuryUi();
+    overlay.classList.add('hidden');
+    running = true;
+    LeoAudio.click();
+  }
+
+  function endGame(title, msg) {
+    running = false;
+    if (score > best) { best = score; LeoArcade.setBest('cyber_blade', best); bestEl.textContent = best; }
+    mTitle.textContent = title;
+    mSub.textContent = msg;
+    mScore.textContent = score; mScore.classList.remove('hidden');
+    startBtn.textContent = 'SLASH AGAIN';
+    overlay.classList.remove('hidden');
+    LeoAudio.lose();
+  }
+
+  function launchWave() {
+    const count = 2 + Math.floor(Math.random() * 3) + Math.min(2, Math.floor(score / 600));
+    for (let i = 0; i < count; i++) {
+      const bomb = Math.random() < Math.min(0.24, 0.12 + score * 0.00008);
+      const sx = W * (0.15 + Math.random() * 0.7);
+      const vx = (W * 0.5 - sx) * (0.35 + Math.random() * 0.5) + (Math.random() - 0.5) * 90;
+      const vy = -(Math.sqrt(H) * (20 + Math.random() * 6));
+      targets.push({
+        x: sx, y: H + 26, vx, vy,
+        r: bomb ? 21 : (19 + Math.random() * 7),
+        bomb,
+        gold: !bomb && Math.random() < 0.1,
+        color: bomb ? '#ff1744' : COLORS[Math.floor(Math.random() * COLORS.length)],
+        rot: Math.random() * 6.28, rvel: (Math.random() - 0.5) * 6,
+        sliced: false
+      });
+    }
+  }
+
+  function checkSegment(x1, y1, x2, y2) {
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const t = targets[i];
+      if (t.sliced) continue;
+      // Distance from point to segment
+      const dx = x2 - x1, dy = y2 - y1;
+      const l2 = dx * dx + dy * dy;
+      let u = l2 > 0 ? ((t.x - x1) * dx + (t.y - y1) * dy) / l2 : 0;
+      u = Math.max(0, Math.min(1, u));
+      const cx = x1 + u * dx, cy = y1 + u * dy;
+      if (Math.hypot(t.x - cx, t.y - cy) < t.r + 8) {
+        t.sliced = true;
+        if (t.bomb) {
+          pool.burst(t.x, t.y, '#ff1744', 32, 240);
+          LeoAudio.explode();
+          endGame('PLASMA BOMB HIT!', `Sliced into a plasma mine at ${score} points.`);
+          return;
+        }
+        const ang = Math.atan2(dy, dx);
+        const pts = t.gold ? 80 : 25;
+        sliceCount++;
+        score += pts + (sliceCount >= 3 ? sliceCount * 10 : 0);
+        fury = Math.min(100, fury + 12);
+        LeoAudio.combo(Math.min(8, sliceCount));
+        pool.burst(t.x, t.y, t.gold ? '#ffca28' : t.color, 16, 170);
+        addPopup(t.x, t.y - 16, sliceCount >= 3 ? `${sliceCount}X COMBO +${pts + sliceCount * 10}` : `+${pts}`, t.gold ? '#ffca28' : '#00e5ff');
+        halves.push({ x: t.x, y: t.y, vx: t.vx - 80, vy: t.vy - 40, r: t.r, ang, col: t.color, side: -1, life: 1.2 });
+        halves.push({ x: t.x, y: t.y, vx: t.vx + 80, vy: t.vy - 40, r: t.r, ang, col: t.color, side: 1, life: 1.2 });
+        targets.splice(i, 1);
+        scoreEl.textContent = score;
+        updateFuryUi();
+      }
+    }
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (!running) return;
+    slashing = true; sliceCount = 0;
+    const rect = canvas.getBoundingClientRect();
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top, t: 0.18 };
+    lastPt = pt; trail.push(pt);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!running || !slashing) return;
+    const rect = canvas.getBoundingClientRect();
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top, t: 0.18 };
+    if (lastPt && Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) > 4) {
+      checkSegment(lastPt.x, lastPt.y, pt.x, pt.y);
+    }
+    lastPt = pt; trail.push(pt);
+  });
+  canvas.addEventListener('pointerup', () => { slashing = false; lastPt = null; sliceCount = 0; });
+  canvas.addEventListener('pointercancel', () => { slashing = false; lastPt = null; });
+
+  furyBtn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (running && fury >= 100 && slowMo <= 0) {
+      fury = 0; slowMo = 5.0; updateFuryUi(); LeoAudio.combo(6);
+    }
+  });
+  startBtn.addEventListener('click', start);
+
+  let lastT = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const rawDt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    const dt = running && slowMo > 0 ? rawDt * 0.45 : rawDt;
+
+    if (running) {
+      if (slowMo > 0) {
+        slowMo = Math.max(0, slowMo - rawDt);
+        updateFuryUi();
+      }
+      spawnT -= dt;
+      if (spawnT <= 0) { launchWave(); spawnT = 1.15; }
+
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        t.vy += 420 * dt; t.x += t.vx * dt; t.y += t.vy * dt; t.rot += t.rvel * dt;
+        if (t.y > H + 50 && t.vy > 0) {
+          if (!t.bomb) {
+            lives--; livesEl.textContent = Math.max(0, lives);
+            LeoAudio.hit();
+            if (lives <= 0) { endGame('DEFENSE BREACHED', `Missed too many cores! Final score: ${score}.`); return; }
+          }
+          targets.splice(i, 1);
+        }
+      }
+
+      for (let i = halves.length - 1; i >= 0; i--) {
+        const h = halves[i];
+        h.vy += 520 * dt; h.x += h.vx * dt; h.y += h.vy * dt; h.life -= rawDt;
+        if (h.life <= 0) halves.splice(i, 1);
+      }
+    }
+
+    ctx.fillStyle = slowMo > 0 ? '#110924' : '#070b18';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(0,229,255,0.06)'; ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+
+    for (const h of halves) {
+      ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.ang);
+      ctx.globalAlpha = Math.max(0, h.life);
+      ctx.fillStyle = h.col;
+      ctx.beginPath();
+      ctx.arc(0, h.side * 4, h.r, h.side < 0 ? Math.PI : 0, h.side < 0 ? 0 : Math.PI);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    for (const t of targets) {
+      ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.rot);
+      if (t.bomb) {
+        ctx.fillStyle = '#ff1744'; ctx.beginPath(); ctx.arc(0, 0, t.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffca28'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-t.r - 5, 0); ctx.lineTo(t.r + 5, 0); ctx.moveTo(0, -t.r - 5); ctx.lineTo(0, t.r + 5); ctx.stroke();
+      } else {
+        ctx.fillStyle = t.gold ? '#ffca28' : t.color;
+        ctx.beginPath(); ctx.arc(0, 0, t.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff88'; ctx.lineWidth = 2; ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Katana slash trail
+    for (let i = trail.length - 1; i >= 0; i--) {
+      trail[i].t -= rawDt;
+      if (trail[i].t <= 0) trail.splice(i, 1);
+    }
+    if (trail.length > 1) {
+      for (let i = 1; i < trail.length; i++) {
+        ctx.strokeStyle = `rgba(0,229,255,${trail[i].t * 5})`;
+        ctx.lineWidth = 8 * (trail[i].t / 0.18);
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(trail[i - 1].x, trail[i - 1].y); ctx.lineTo(trail[i].x, trail[i].y); ctx.stroke();
+      }
+    }
+
+    pool.updateAndDraw(ctx, rawDt);
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i]; p.y -= rawDt * 34; p.life -= rawDt;
+      ctx.fillStyle = p.color; ctx.globalAlpha = Math.max(0, p.life);
+      ctx.font = '800 14px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.globalAlpha = 1;
+      if (p.life <= 0) popups.splice(i, 1);
+    }
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

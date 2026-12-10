@@ -89,9 +89,11 @@ object GameDetailDialogHelper {
         dialogBtnPlayGame?.setOnClickListener {
             dialog.dismiss()
             val playUrl = game.getPlayUrl()
+            val preferLandscape = game.screenOrientation?.horizontal == true && game.screenOrientation?.vertical != true
             val bundle = Bundle().apply {
                 putString("game_url", playUrl)
                 putString("game_title", game.title)
+                putBoolean("force_landscape", preferLandscape)
             }
             navController.navigate(R.id.navigation_game_player, bundle)
         }

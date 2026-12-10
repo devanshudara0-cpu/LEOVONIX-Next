@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Cyber Chess Pro</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .chess-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 10px; }
+  .bar-row { display: flex; justify-content: space-between; align-items: center; width: min(94vw, 420px); gap: 8px; }
+  .turn-pill { font-size: 13px; font-weight: 800; color: var(--cyan); background: rgba(0,229,255,0.12); border: 1px solid var(--border); padding: 6px 12px; border-radius: 999px; }
+  .board {
+    width: min(94vw, 420px); height: min(94vw, 420px);
+    display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
+    border: 2px solid var(--cyan); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 12px 35px rgba(0,0,0,0.6), 0 0 24px rgba(0,229,255,0.18);
+  }
+  .sq {
+    display: flex; align-items: center; justify-content: center;
+    font-size: clamp(22px, 6.8vw, 34px); position: relative; cursor: pointer;
+  }
+  .sq.l { background: #1a2847; }
+  .sq.d { background: #0b1224; }
+  .sq.sel { background: rgba(0,229,255,0.34) !important; }
+  .sq.last { box-shadow: inset 0 0 0 2px rgba(255,196,36,0.55); }
+  .sq.chk { background: rgba(255,59,127,0.48) !important; }
+  .sq.mv::after {
+    content: ''; width: 28%; height: 28%; border-radius: 50%;
+    background: rgba(0,229,255,0.62); position: absolute;
+  }
+  .sq.cap::after {
+    content: ''; width: 82%; height: 82%; border-radius: 50%;
+    border: 3px solid rgba(255,59,127,0.75); position: absolute;
+  }
+  .pc-w { color: #f8fafc; text-shadow: 0 2px 6px rgba(0,229,255,0.55); }
+  .pc-b { color: #67e8f9; text-shadow: 0 2px 6px rgba(0,0,0,0.9); filter: hue-rotate(115deg) saturate(1.4); }
+  .diff-row { display: flex; gap: 6px; width: min(94vw, 420px); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">♟️ CYBER CHESS</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Mode</span><span class="val" id="modeVal">VS AI</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="undoBtn" title="Undo">↩</button>
+      <button class="icon-btn" id="resetBtn" title="New">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="chess-wrap">
+      <div class="bar-row">
+        <div class="turn-pill" id="statusPill">White's Turn</div>
+        <div style="font-size:12px;color:#94a3b8" id="capText"></div>
+      </div>
+      <div class="board" id="board"></div>
+      <div class="diff-row">
+        <button class="btn-sec active" data-mode="ai1">AI Easy</button>
+        <button class="btn-sec" data-mode="ai2">AI Pro</button>
+        <button class="btn-sec" data-mode="pvp">2 Player</button>
+      </div>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">CHECKMATE</div>
+        <div class="modal-sub" id="mSub">Game Over</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const GLYPH = { K:'♔', Q:'♕', R:'♖', B:'♗', N:'♘', P:'♙', k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
+  const VAL = { p:100, n:320, b:330, r:500, q:900, k:20000 };
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('statusPill');
+  const modeVal = document.getElementById('modeVal');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  let grid, turn, castling, ep, sel = null, legal = [], history = [], lastMove = null, mode = 'ai1', aiBusy = false;
+
+  const isW = p => p && p === p.toUpperCase();
+  const sideOf = p => p ? (isW(p) ? 'w' : 'b') : null;
+
+  function init() {
+    grid = [
+      'rnbqkbnr'.split(''),
+      'pppppppp'.split(''),
+      Array(8).fill(null),
+      Array(8).fill(null),
+      Array(8).fill(null),
+      Array(8).fill(null),
+      'PPPPPPPP'.split(''),
+      'RNBQKBNR'.split('')
+    ];
+    turn = 'w'; castling = { K:true, Q:true, k:true, q:true }; ep = null;
+    sel = null; legal = []; history = []; lastMove = null; aiBusy = false;
+    overlay.classList.add('hidden');
+    render();
+  }
+
+  function cloneState() {
+    return {
+      grid: grid.map(r => r.slice()),
+      turn, castling: { ...castling }, ep: ep ? [...ep] : null,
+      lastMove: lastMove ? { ...lastMove } : null
+    };
+  }
+
+  function restoreState(s) {
+    grid = s.grid; turn = s.turn; castling = s.castling; ep = s.ep; lastMove = s.lastMove;
+  }
+
+  function pseudoMoves(r, c, b = grid, cstl = castling, epSq = ep) {
+    const p = b[r][c]; if (!p) return [];
+    const s = sideOf(p), res = [], t = p.toLowerCase();
+    const inB = (rr, cc) => rr >= 0 && rr < 8 && cc >= 0 && cc < 8;
+    if (t === 'p') {
+      const dir = s === 'w' ? -1 : 1, startR = s === 'w' ? 6 : 1;
+      if (inB(r + dir, c) && !b[r + dir][c]) {
+        res.push({ fr:r, fc:c, tr:r+dir, tc:c });
+        if (r === startR && !b[r + 2 * dir][c]) res.push({ fr:r, fc:c, tr:r+2*dir, tc:c, dbl:true });
+      }
+      for (const dc of [-1, 1]) {
+        const nr = r + dir, nc = c + dc;
+        if (!inB(nr, nc)) continue;
+        if (b[nr][nc] && sideOf(b[nr][nc]) !== s) res.push({ fr:r, fc:c, tr:nr, tc:nc });
+        else if (epSq && epSq[0] === nr && epSq[1] === nc) res.push({ fr:r, fc:c, tr:nr, tc:nc, ep:true });
+      }
+    } else if (t === 'n') {
+      for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+        const nr = r+dr, nc = c+dc;
+        if (inB(nr, nc) && sideOf(b[nr][nc]) !== s) res.push({ fr:r, fc:c, tr:nr, tc:nc });
+      }
+    } else if (t === 'b' || t === 'r' || t === 'q') {
+      const dirs = [];
+      if (t !== 'r') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+      if (t !== 'b') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+      for (const [dr, dc] of dirs) {
+        let nr = r+dr, nc = c+dc;
+        while (inB(nr, nc)) {
+          if (!b[nr][nc]) res.push({ fr:r, fc:c, tr:nr, tc:nc });
+          else { if (sideOf(b[nr][nc]) !== s) res.push({ fr:r, fc:c, tr:nr, tc:nc }); break; }
+          nr += dr; nc += dc;
+        }
+      }
+    } else if (t === 'k') {
+      for (let dr=-1; dr<=1; dr++) for (let dc=-1; dc<=1; dc++) {
+        if (!dr && !dc) continue;
+        const nr = r+dr, nc = c+dc;
+        if (inB(nr, nc) && sideOf(b[nr][nc]) !== s) res.push({ fr:r, fc:c, tr:nr, tc:nc });
+      }
+      const row = s === 'w' ? 7 : 0;
+      if (r === row && c === 4) {
+        if (cstl[s === 'w' ? 'K' : 'k'] && !b[row][5] && !b[row][6] && b[row][7] === (s==='w'?'R':'r'))
+          res.push({ fr:r, fc:c, tr:row, tc:6, castle:'K' });
+        if (cstl[s === 'w' ? 'Q' : 'q'] && !b[row][3] && !b[row][2] && !b[row][1] && b[row][0] === (s==='w'?'R':'r'))
+          res.push({ fr:r, fc:c, tr:row, tc:2, castle:'Q' });
+      }
+    }
+    return res;
+  }
+
+  function findKing(s, b = grid) {
+    const k = s === 'w' ? 'K' : 'k';
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) if (b[r][c] === k) return [r,c];
+    return null;
+  }
+
+  function attacked(tr, tc, bySide, b = grid) {
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+      if (sideOf(b[r][c]) !== bySide) continue;
+      const ms = pseudoMoves(r, c, b, {K:false,Q:false,k:false,q:false}, null);
+      if (ms.some(m => m.tr === tr && m.tc === tc)) return true;
+    }
+    return false;
+  }
+
+  function inCheck(s, b = grid) {
+    const kp = findKing(s, b);
+    return kp ? attacked(kp[0], kp[1], s === 'w' ? 'b' : 'w', b) : false;
+  }
+
+  function applyMove(m) {
+    const p = grid[m.fr][m.fc];
+    const s = sideOf(p);
+    grid[m.tr][m.tc] = p;
+    grid[m.fr][m.fc] = null;
+    if (m.ep) grid[m.fr][m.tc] = null;
+    if (m.castle === 'K') { grid[m.tr][5] = grid[m.tr][7]; grid[m.tr][7] = null; }
+    if (m.castle === 'Q') { grid[m.tr][3] = grid[m.tr][0]; grid[m.tr][0] = null; }
+    if (p.toLowerCase() === 'p' && (m.tr === 0 || m.tr === 7)) grid[m.tr][m.tc] = s === 'w' ? 'Q' : 'q';
+    if (p === 'K') { castling.K = false; castling.Q = false; }
+    if (p === 'k') { castling.k = false; castling.q = false; }
+    if (m.fr === 7 && m.fc === 0) castling.Q = false;
+    if (m.fr === 7 && m.fc === 7) castling.K = false;
+    if (m.fr === 0 && m.fc === 0) castling.q = false;
+    if (m.fr === 0 && m.fc === 7) castling.k = false;
+    ep = m.dbl ? [(m.fr + m.tr) / 2, m.fc] : null;
+    lastMove = m;
+    turn = turn === 'w' ? 'b' : 'w';
+  }
+
+  function allLegal(s) {
+    const out = [];
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+      if (sideOf(grid[r][c]) !== s) continue;
+      for (const m of pseudoMoves(r, c)) {
+        if (m.castle) {
+          if (inCheck(s)) continue;
+          const passC = m.castle === 'K' ? 5 : 3;
+          if (attacked(m.fr, passC, s === 'w' ? 'b' : 'w')) continue;
+        }
+        const snap = cloneState();
+        applyMove(m);
+        const bad = inCheck(s);
+        restoreState(snap);
+        if (!bad) out.push(m);
+      }
+    }
+    return out;
+  }
+
+  function evalBoard() {
+    let sc = 0;
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+      const p = grid[r][c]; if (!p) continue;
+      const v = VAL[p.toLowerCase()] + (3.5 - Math.abs(c - 3.5)) * 6 + (3.5 - Math.abs(r - 3.5)) * 4;
+      sc += isW(p) ? v : -v;
+    }
+    return sc;
+  }
+
+  function minimax(depth, alpha, beta, maxing) {
+    const s = maxing ? 'w' : 'b';
+    const ms = allLegal(s);
+    if (!ms.length) return inCheck(s) ? (maxing ? -99999 - depth : 99999 + depth) : 0;
+    if (depth === 0) return evalBoard();
+    ms.sort((a, b) => (grid[b.tr][b.tc] ? 1 : 0) - (grid[a.tr][a.tc] ? 1 : 0));
+    if (maxing) {
+      let best = -1e9;
+      for (const m of ms) {
+        const snap = cloneState(); applyMove(m);
+        best = Math.max(best, minimax(depth - 1, alpha, beta, false));
+        restoreState(snap);
+        alpha = Math.max(alpha, best);
+        if (beta <= alpha) break;
+      }
+      return best;
+    } else {
+      let best = 1e9;
+      for (const m of ms) {
+        const snap = cloneState(); applyMove(m);
+        best = Math.min(best, minimax(depth - 1, alpha, beta, true));
+        restoreState(snap);
+        beta = Math.min(beta, best);
+        if (beta <= alpha) break;
+      }
+      return best;
+    }
+  }
+
+  function doAI() {
+    if (turn !== 'b' || mode === 'pvp') return;
+    aiBusy = true;
+    statusEl.textContent = 'AI Thinking...';
+    setTimeout(() => {
+      const ms = allLegal('b');
+      if (!ms.length) { aiBusy = false; render(); return; }
+      const depth = mode === 'ai2' ? 2 : 1;
+      let bestScore = 1e9, pick = ms[0];
+      for (const m of ms) {
+        const snap = cloneState(); applyMove(m);
+        const sc = minimax(depth - 1, -1e9, 1e9, true) + (Math.random() - 0.5) * (mode === 'ai1' ? 40 : 4);
+        restoreState(snap);
+        if (sc < bestScore) { bestScore = sc; pick = m; }
+      }
+      history.push(cloneState());
+      const captured = grid[pick.tr][pick.tc];
+      applyMove(pick);
+      if (captured) LeoAudio.hit(); else LeoAudio.click();
+      aiBusy = false;
+      render();
+    }, 180);
+  }
+
+  function render() {
+    boardEl.innerHTML = '';
+    const chk = inCheck(turn);
+    const kp = chk ? findKing(turn) : null;
+    const msAll = allLegal(turn);
+
+    if (!msAll.length) {
+      if (chk) {
+        LeoAudio.win();
+        mTitle.textContent = 'CHECKMATE!';
+        mSub.textContent = (turn === 'w' ? 'Black' : 'White') + ' wins the match!';
+      } else {
+        mTitle.textContent = 'STALEMATE';
+        mSub.textContent = 'Match ended in a draw.';
+      }
+      overlay.classList.remove('hidden');
+    }
+
+    statusEl.textContent = (turn === 'w' ? "White's Turn" : "Black's Turn") + (chk ? ' • CHECK!' : '');
+
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+      const sq = document.createElement('div');
+      sq.className = 'sq ' + ((r + c) % 2 === 0 ? 'l' : 'd');
+      if (sel && sel[0] === r && sel[1] === c) sq.classList.add('sel');
+      if (lastMove && ((lastMove.fr===r && lastMove.fc===c) || (lastMove.tr===r && lastMove.tc===c))) sq.classList.add('last');
+      if (kp && kp[0] === r && kp[1] === c) sq.classList.add('chk');
+      const mv = legal.find(m => m.tr === r && m.tc === c);
+      if (mv) sq.classList.add(grid[r][c] || mv.ep ? 'cap' : 'mv');
+
+      const p = grid[r][c];
+      if (p) {
+        const sp = document.createElement('span');
+        sp.textContent = GLYPH[p];
+        sp.className = isW(p) ? 'pc-w' : 'pc-b';
+        sq.appendChild(sp);
+      }
+
+      sq.addEventListener('click', () => {
+        if (aiBusy) return;
+        if (mode !== 'pvp' && turn === 'b') return;
+        const chosen = legal.find(m => m.tr === r && m.tc === c);
+        if (chosen) {
+          history.push(cloneState());
+          const cap = grid[chosen.tr][chosen.tc];
+          applyMove(chosen);
+          sel = null; legal = [];
+          if (cap) LeoAudio.hit(); else LeoAudio.click();
+          render();
+          doAI();
+          return;
+        }
+        if (p && sideOf(p) === turn) {
+          sel = [r, c];
+          legal = msAll.filter(m => m.fr === r && m.fc === c);
+          LeoAudio.click();
+          render();
+        } else {
+          sel = null; legal = []; render();
+        }
+      });
+      boardEl.appendChild(sq);
+    }
+  }
+
+  document.getElementById('undoBtn').addEventListener('click', () => {
+    if (aiBusy || !history.length) return;
+    if (mode !== 'pvp' && history.length >= 2) history.pop();
+    restoreState(history.pop());
+    sel = null; legal = []; LeoAudio.click(); render();
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.querySelectorAll('[data-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-mode]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      mode = btn.dataset.mode;
+      modeVal.textContent = mode === 'pvp' ? '2P' : (mode === 'ai2' ? 'AI PRO' : 'AI EASY');
+      LeoAudio.click();
+      init();
+    });
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

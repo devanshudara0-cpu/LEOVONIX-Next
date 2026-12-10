@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Cyber Drift 3D</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .controls-bar {
+    position: absolute; bottom: 16px; left: 16px; right: 16px;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    pointer-events: none; z-index: 15;
+  }
+  .steer-pad { display: flex; gap: 12px; pointer-events: auto; }
+  .drive-btn {
+    width: 68px; height: 68px; border-radius: 50%;
+    border: 2px solid rgba(0,229,255,0.45);
+    background: rgba(8,14,28,0.68); color: #e2e8f0;
+    font-size: 24px; font-weight: 800; display: grid; place-items: center;
+    backdrop-filter: blur(6px);
+  }
+  .drive-btn:active, .drive-btn.held { background: rgba(0,229,255,0.32); transform: scale(0.94); }
+  .nitro-btn {
+    pointer-events: auto; width: 78px; height: 78px; border-radius: 50%;
+    border: 2px solid #ff3b7f; background: rgba(255,59,127,0.22);
+    color: #fff; font-size: 13px; font-weight: 900; letter-spacing: 0.5px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    box-shadow: 0 0 18px rgba(255,59,127,0.35);
+  }
+  .nitro-btn.ready { border-color: #00e5ff; background: rgba(0,229,255,0.26); box-shadow: 0 0 22px rgba(0,229,255,0.45); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🏎️ CYBER DRIFT</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">Best</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="controls-bar">
+      <div class="steer-pad">
+        <button class="drive-btn" id="btnL">◀</button>
+        <button class="drive-btn" id="btnR">▶</button>
+      </div>
+      <button class="nitro-btn ready" id="btnN"><span>⚡</span><span>NITRO</span></button>
+    </div>
+    <div class="overlay" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">CYBER DRIFT 3D</div>
+        <div class="modal-sub" id="mSub">Weave through neon highway traffic, trigger near-miss combos, and fire NITRO! Drag screen or use buttons.</div>
+        <div class="modal-score hidden" id="mScore">0</div>
+        <button class="btn-primary" id="startBtn">START RACE</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const bestEl = document.getElementById('bestVal');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  const startBtn = document.getElementById('startBtn');
+  const btnL = document.getElementById('btnL');
+  const btnR = document.getElementById('btnR');
+  const btnN = document.getElementById('btnN');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const particles = new LeoArcade.ParticlePool();
+  let state = 'menu', score = 0, best = LeoArcade.getBest('cyber_drift');
+  bestEl.textContent = best;
+
+  let playerX = 0, speed = 220, maxSpeed = 480, roadZ = 0, curve = 0, targetCurve = 0, curveTimer = 0;
+  let nitro = 100, nitroActive = false, combo = 1, comboTimer = 0, shake = 0;
+  let cars = [], pickups = [], spawnTimer = 0, pickupTimer = 2;
+  let steerL = false, steerR = false, dragX = null;
+
+  function reset() {
+    score = 0; playerX = 0; speed = 240; roadZ = 0; curve = 0; targetCurve = 0;
+    nitro = 100; nitroActive = false; combo = 1; comboTimer = 0; shake = 0;
+    cars = []; pickups = []; spawnTimer = 0.6; pickupTimer = 2.5;
+    particles.items = [];
+    scoreEl.textContent = '0';
+  }
+
+  function start() {
+    LeoAudio.click();
+    reset();
+    state = 'play';
+    overlay.classList.add('hidden');
+  }
+  startBtn.addEventListener('click', start);
+
+  function bindHold(el, setFn) {
+    const on = (e) => { e.preventDefault(); setFn(true); el.classList.add('held'); };
+    const off = (e) => { e.preventDefault(); setFn(false); el.classList.remove('held'); };
+    el.addEventListener('pointerdown', on);
+    window.addEventListener('pointerup', off);
+    el.addEventListener('pointerleave', off);
+  }
+  bindHold(btnL, v => steerL = v);
+  bindHold(btnR, v => steerR = v);
+  btnN.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (state === 'play' && nitro > 15) { nitroActive = true; LeoAudio.combo(3); }
+  });
+  window.addEventListener('pointerup', () => { nitroActive = false; });
+
+  canvas.addEventListener('pointerdown', (e) => { dragX = e.clientX; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (state !== 'play' || dragX === null) return;
+    const dx = e.clientX - dragX;
+    dragX = e.clientX;
+    playerX = Math.max(-0.88, Math.min(0.88, playerX + dx / (canvas.clientWidth * 0.36)));
+  });
+  canvas.addEventListener('pointerup', () => { dragX = null; });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'a') steerL = true;
+    if (e.key === 'ArrowRight' || e.key === 'd') steerR = true;
+    if (e.key === ' ' || e.key === 'ArrowUp') if (nitro > 15) nitroActive = true;
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'a') steerL = false;
+    if (e.key === 'ArrowRight' || e.key === 'd') steerR = false;
+    if (e.key === ' ' || e.key === 'ArrowUp') nitroActive = false;
+  });
+
+  function gameOver() {
+    state = 'over';
+    shake = 18;
+    LeoAudio.explode();
+    LeoAudio.lose();
+    const s = Math.floor(score);
+    best = LeoArcade.setBest('cyber_drift', s);
+    bestEl.textContent = best;
+    mTitle.textContent = 'CRASHED!';
+    mSub.textContent = `Top Speed Reached • Best: ${best}`;
+    mScore.textContent = `${s} PTS`;
+    mScore.classList.remove('hidden');
+    startBtn.textContent = 'RACE AGAIN';
+    overlay.classList.remove('hidden');
+  }
+
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const { ctx, w, h } = LeoArcade.fitCanvas(canvas);
+    const horizonY = h * 0.40;
+
+    if (state === 'play') {
+      curveTimer -= dt;
+      if (curveTimer <= 0) {
+        curveTimer = 2.5 + Math.random() * 2.5;
+        targetCurve = (Math.random() - 0.5) * 1.1;
+      }
+      curve += (targetCurve - curve) * dt * 1.4;
+
+      if (nitroActive && nitro > 0) {
+        nitro = Math.max(0, nitro - 34 * dt);
+        if (nitro <= 0) nitroActive = false;
+      } else {
+        nitro = Math.min(100, nitro + 9 * dt);
+      }
+      btnN.classList.toggle('ready', nitro > 15);
+
+      const targetSpd = nitroActive ? 680 : Math.min(maxSpeed, 250 + score * 0.04);
+      speed += (targetSpd - speed) * dt * 3.0;
+      roadZ += speed * dt;
+
+      const steerRate = 1.65;
+      if (steerL) playerX -= steerRate * dt;
+      if (steerR) playerX += steerRate * dt;
+      playerX -= curve * (speed / 950) * dt;
+      playerX = Math.max(-0.92, Math.min(0.92, playerX));
+
+      if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 1; }
+      score += (speed / 24) * combo * dt;
+      scoreEl.textContent = String(Math.floor(score));
+
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        const lanes = [-0.62, -0.21, 0.21, 0.62];
+        const lane = lanes[Math.floor(Math.random() * lanes.length)];
+        const colors = ['#ff3b7f', '#ffc424', '#a855f7', '#fb7185'];
+        cars.push({
+          x: lane,
+          z: 1.0,
+          spd: 0.24 + Math.random() * 0.14,
+          col: colors[Math.floor(Math.random() * colors.length)],
+          passed: false
+        });
+        spawnTimer = Math.max(0.32, 1.05 - speed / 820);
+      }
+
+      pickupTimer -= dt;
+      if (pickupTimer <= 0) {
+        const lanes = [-0.55, 0, 0.55];
+        pickups.push({ x: lanes[Math.floor(Math.random() * lanes.length)], z: 1.0 });
+        pickupTimer = 3.2 + Math.random() * 2.5;
+      }
+
+      for (let i = cars.length - 1; i >= 0; i--) {
+        const c = cars[i];
+        c.z -= ((speed / 420) - c.spd) * dt;
+        if (!c.passed && c.z < 0.16 && c.z > 0.03) {
+          const dx = Math.abs(c.x - playerX);
+          if (dx < 0.21) {
+            particles.burst(w * 0.5 + playerX * w * 0.36, h * 0.82, '#ff3b7f', 28, 300);
+            gameOver();
+            break;
+          } else if (dx < 0.38) {
+            c.passed = true;
+            combo = Math.min(8, combo + 1);
+            comboTimer = 2.4;
+            score += 40 * combo;
+            LeoAudio.combo(combo);
+            particles.burst(w * 0.5 + playerX * w * 0.36, h * 0.82, '#00e5ff', 10, 140);
+          }
+        }
+        if (c.z <= -0.05) cars.splice(i, 1);
+      }
+
+      for (let i = pickups.length - 1; i >= 0; i--) {
+        const p = pickups[i];
+        p.z -= (speed / 420) * dt;
+        if (p.z < 0.16 && p.z > 0.04 && Math.abs(p.x - playerX) < 0.24) {
+          nitro = Math.min(100, nitro + 40);
+          score += 60;
+          LeoAudio.coin();
+          particles.burst(w * 0.5 + playerX * w * 0.36, h * 0.80, '#10e898', 16, 180);
+          pickups.splice(i, 1);
+          continue;
+        }
+        if (p.z <= -0.05) pickups.splice(i, 1);
+      }
+    }
+
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+      shake *= 0.88;
+    }
+
+    // Sky + synthwave sun
+    const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
+    sky.addColorStop(0, '#040814');
+    sky.addColorStop(0.65, '#13163b');
+    sky.addColorStop(1, '#261447');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, horizonY);
+
+    const sunR = Math.min(w, h) * 0.13;
+    const sunCx = w * 0.5 + curve * 45;
+    const sunGrad = ctx.createLinearGradient(0, horizonY - sunR * 1.4, 0, horizonY);
+    sunGrad.addColorStop(0, '#ffdf4d');
+    sunGrad.addColorStop(1, '#ff2e7e');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sunCx, horizonY - sunR * 0.25, sunR, Math.PI, 0);
+    ctx.fill();
+
+    // Horizon mountains
+    ctx.fillStyle = '#090d20';
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    for (let x = 0; x <= w + 40; x += 40) {
+      const mh = 18 + Math.sin(x * 0.025 + curve) * 16 + Math.cos(x * 0.06) * 10;
+      ctx.lineTo(x, horizonY - Math.abs(mh));
+    }
+    ctx.lineTo(w, horizonY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ground & pseudo-3D road strips
+    ctx.fillStyle = '#070b17';
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    const strips = 44;
+    for (let i = 0; i < strips; i++) {
+      const t1 = i / strips;
+      const t2 = (i + 1) / strips;
+      const p1 = t1 * t1;
+      const p2 = t2 * t2;
+      const y1 = horizonY + p1 * (h - horizonY);
+      const y2 = horizonY + p2 * (h - horizonY);
+
+      const cx1 = w * 0.5 + curve * (1 - t1) * (1 - t1) * w * 0.14 - playerX * p1 * w * 0.18;
+      const cx2 = w * 0.5 + curve * (1 - t2) * (1 - t2) * w * 0.14 - playerX * p2 * w * 0.18;
+      const rw1 = w * (0.04 + p1 * 0.48);
+      const rw2 = w * (0.04 + p2 * 0.48);
+
+      const stripe = Math.floor((1 - t1) * 14 + roadZ * 0.045) % 2 === 0;
+      ctx.fillStyle = stripe ? '#0c1326' : '#0f1830';
+      ctx.beginPath();
+      ctx.moveTo(cx1 - rw1, y1); ctx.lineTo(cx1 + rw1, y1);
+      ctx.lineTo(cx2 + rw2, y2); ctx.lineTo(cx2 - rw2, y2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Road neon curbs
+      ctx.fillStyle = stripe ? '#00e5ff' : '#ff3b7f';
+      const cw1 = Math.max(2, rw1 * 0.045), cw2 = Math.max(2, rw2 * 0.045);
+      ctx.beginPath();
+      ctx.moveTo(cx1 - rw1, y1); ctx.lineTo(cx1 - rw1 + cw1, y1);
+      ctx.lineTo(cx2 - rw2 + cw2, y2); ctx.lineTo(cx2 - rw2, y2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx1 + rw1 - cw1, y1); ctx.lineTo(cx1 + rw1, y1);
+      ctx.lineTo(cx2 + rw2, y2); ctx.lineTo(cx2 + rw2 - cw2, y2);
+      ctx.fill();
+
+      // Dashed lane dividers
+      if (stripe) {
+        ctx.fillStyle = 'rgba(0,229,255,0.35)';
+        for (const l of [-0.33, 0.33]) {
+          const dw = Math.max(1.5, rw1 * 0.014);
+          ctx.beginPath();
+          ctx.moveTo(cx1 + rw1 * l - dw, y1); ctx.lineTo(cx1 + rw1 * l + dw, y1);
+          ctx.lineTo(cx2 + rw2 * l + dw * 1.4, y2); ctx.lineTo(cx2 + rw2 * l - dw * 1.4, y2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Project helper
+    function proj(lx, z) {
+      const t = 1 - Math.max(0, Math.min(1, z));
+      const p = t * t;
+      const y = horizonY + p * (h - horizonY);
+      const cx = w * 0.5 + curve * (1 - t) * (1 - t) * w * 0.14 - playerX * p * w * 0.18;
+      const rw = w * (0.04 + p * 0.48);
+      return { x: cx + lx * rw, y, scale: 0.12 + p * 0.95 };
+    }
+
+    // Draw nitro orbs
+    for (const pk of pickups) {
+      const pr = proj(pk.x, pk.z);
+      const r = 16 * pr.scale;
+      ctx.fillStyle = '#10e898';
+      ctx.shadowColor = '#10e898';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y - r, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    // Draw traffic cars back-to-front
+    cars.sort((a, b) => b.z - a.z);
+    for (const c of cars) {
+      const pr = proj(c.x, c.z);
+      const cw = 76 * pr.scale, ch = 38 * pr.scale;
+      const x0 = pr.x - cw / 2, y0 = pr.y - ch;
+      ctx.fillStyle = '#090e1c';
+      ctx.strokeStyle = c.col;
+      ctx.lineWidth = Math.max(1.5, 3 * pr.scale);
+      ctx.beginPath();
+      ctx.roundRect(x0, y0, cw, ch, 8 * pr.scale);
+      ctx.fill(); ctx.stroke();
+      // Taillights
+      ctx.fillStyle = '#ff2a5f';
+      ctx.fillRect(x0 + cw * 0.12, y0 + ch * 0.55, cw * 0.22, ch * 0.22);
+      ctx.fillRect(x0 + cw * 0.66, y0 + ch * 0.55, cw * 0.22, ch * 0.22);
+    }
+
+    // Draw Player Car
+    const px = w * 0.5 + playerX * w * 0.24;
+    const py = h * 0.83;
+    const pw = Math.min(92, w * 0.22), ph = 46;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate((steerR ? 0.08 : 0) - (steerL ? 0.08 : 0));
+    if (nitroActive) {
+      ctx.fillStyle = 'rgba(0,229,255,0.75)';
+      ctx.beginPath();
+      ctx.moveTo(-pw * 0.24, ph * 0.45); ctx.lineTo(-pw * 0.12, ph * 0.95 + Math.random() * 14); ctx.lineTo(0, ph * 0.45);
+      ctx.moveTo(pw * 0.04, ph * 0.45); ctx.lineTo(pw * 0.16, ph * 0.95 + Math.random() * 14); ctx.lineTo(pw * 0.28, ph * 0.45);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#0a1428';
+    ctx.strokeStyle = nitroActive ? '#ff3b7f' : '#00e5ff';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = nitroActive ? '#ff3b7f' : '#00e5ff';
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 12);
+    ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#182848';
+    ctx.beginPath();
+    ctx.roundRect(-pw * 0.34, -ph * 0.38, pw * 0.68, ph * 0.36, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ff2b63';
+    ctx.fillRect(-pw * 0.42, ph * 0.12, pw * 0.22, ph * 0.22);
+    ctx.fillRect(pw * 0.20, ph * 0.12, pw * 0.22, ph * 0.22);
+    ctx.restore();
+
+    particles.updateAndDraw(ctx, dt);
+
+    // Top-left Nitro + Speed + Combo bar
+    ctx.fillStyle = 'rgba(10,16,32,0.78)';
+    ctx.beginPath(); ctx.roundRect(14, 14, 148, 42, 10); ctx.fill();
+    ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`SPEED ${Math.floor(speed)} KM/H  ${combo > 1 ? 'x' + combo : ''}`, 24, 31);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(24, 39, 128, 7);
+    ctx.fillStyle = nitroActive ? '#ff3b7f' : '#00e5ff';
+    ctx.fillRect(24, 39, 128 * (nitro / 100), 7);
+
+    ctx.restore();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

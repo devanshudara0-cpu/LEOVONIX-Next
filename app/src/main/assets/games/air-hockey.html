@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Turbo Air Hockey</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🏒 TURBO HOCKEY</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl" style="color:#ff3b7f">TOP</span><span class="val" id="sTop">0</span></div>
+      <div class="stat-pill"><span class="lbl" style="color:#00e5ff">YOU</span><span class="val" id="sBot">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="modeBtn">🤖</button>
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">GOAL!</div>
+        <div class="modal-sub" id="mSub">First to 7 wins</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const sTopEl = document.getElementById('sTop');
+  const sBotEl = document.getElementById('sBot');
+  const modeBtn = document.getElementById('modeBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const particles = new LeoArcade.ParticlePool();
+  let vsAI = true, sTop = 0, sBot = 0, over = false, ready = false;
+  let puck = { x:0, y:0, vx:0, vy:0, r:16 };
+  let p1 = { x:0, y:0, px:0, py:0, r:28 };
+  let p2 = { x:0, y:0, px:0, py:0, r:28 };
+  let touches = {};
+
+  function resetMatch() {
+    sTop = 0; sBot = 0; over = false;
+    sTopEl.textContent = '0'; sBotEl.textContent = '0';
+    overlay.classList.add('hidden');
+    resetRound();
+  }
+  function resetRound() {
+    const { w, h } = LeoArcade.fitCanvas(canvas);
+    puck = { x: w * 0.5, y: h * 0.5, vx: 0, vy: 0, r: Math.max(13, Math.min(w, h) * 0.032) };
+    p1.x = w * 0.5; p1.y = h * 0.82; p1.px = p1.x; p1.py = p1.y; p1.r = puck.r * 1.75;
+    p2.x = w * 0.5; p2.y = h * 0.18; p2.px = p2.x; p2.py = p2.y; p2.r = puck.r * 1.75;
+    ready = true;
+  }
+
+  function handlePointers(e) {
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width, h = rect.height;
+    if (e.type === 'pointerdown' || e.type === 'pointermove') {
+      if (e.buttons === 0 && e.pointerType === 'mouse' && e.type === 'pointermove') return;
+      touches[e.pointerId] = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    } else {
+      delete touches[e.pointerId];
+    }
+    for (const id in touches) {
+      const t = touches[id];
+      if (!vsAI && t.y < h * 0.5) {
+        p2.x = Math.max(p2.r + 8, Math.min(w - p2.r - 8, t.x));
+        p2.y = Math.max(p2.r + 8, Math.min(h * 0.5 - p2.r, t.y));
+      } else {
+        p1.x = Math.max(p1.r + 8, Math.min(w - p1.r - 8, t.x));
+        p1.y = Math.max(h * 0.5 + p1.r, Math.min(h - p1.r - 8, t.y));
+      }
+    }
+  }
+  canvas.addEventListener('pointerdown', handlePointers);
+  canvas.addEventListener('pointermove', handlePointers);
+  window.addEventListener('pointerup', handlePointers);
+  window.addEventListener('pointercancel', handlePointers);
+
+  modeBtn.addEventListener('click', () => { vsAI = !vsAI; modeBtn.textContent = vsAI ? '🤖' : '👥'; LeoAudio.click(); resetMatch(); });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); resetMatch(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); resetMatch(); });
+
+  function collideMallet(m, dt) {
+    const mvx = (m.x - m.px) / Math.max(0.008, dt);
+    const mvy = (m.y - m.py) / Math.max(0.008, dt);
+    const dx = puck.x - m.x, dy = puck.y - m.y, d = Math.hypot(dx, dy);
+    const minD = puck.r + m.r;
+    if (d > 0 && d < minD) {
+      const nx = dx / d, ny = dy / d;
+      puck.x = m.x + nx * minD; puck.y = m.y + ny * minD;
+      const rvx = puck.vx - mvx, rvy = puck.vy - mvy;
+      const vn = rvx * nx + rvy * ny;
+      if (vn < 0) {
+        puck.vx -= 1.85 * vn * nx;
+        puck.vy -= 1.85 * vn * ny;
+        const maxSpd = 980;
+        const spd = Math.hypot(puck.vx, puck.vy);
+        if (spd > maxSpd) { puck.vx = (puck.vx / spd) * maxSpd; puck.vy = (puck.vy / spd) * maxSpd; }
+        LeoAudio.hit();
+        particles.burst(puck.x, puck.y, '#ffc424', 8, 120);
+      }
+    }
+    m.px = m.x; m.py = m.y;
+  }
+
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.03, (now - last) / 1000);
+    last = now;
+    const { ctx, w, h } = LeoArcade.fitCanvas(canvas);
+    if (!ready) resetRound();
+
+    if (!over) {
+      if (vsAI) {
+        const tx = puck.y < h * 0.55 ? puck.x : w * 0.5;
+        const ty = puck.y < h * 0.45 ? Math.max(p2.r + 12, puck.y - 18) : h * 0.16;
+        p2.x += Math.max(-320 * dt, Math.min(320 * dt, tx - p2.x));
+        p2.y += Math.max(-240 * dt, Math.min(240 * dt, ty - p2.y));
+        p2.x = Math.max(p2.r + 8, Math.min(w - p2.r - 8, p2.x));
+        p2.y = Math.max(p2.r + 8, Math.min(h * 0.5 - p2.r, p2.y));
+      }
+      collideMallet(p1, dt);
+      collideMallet(p2, dt);
+
+      puck.x += puck.vx * dt; puck.y += puck.vy * dt;
+      puck.vx *= Math.pow(0.76, dt); puck.vy *= Math.pow(0.76, dt);
+
+      const goalHalf = w * 0.22;
+      const inGoalX = Math.abs(puck.x - w * 0.5) < goalHalf;
+
+      if (puck.x - puck.r < 8) { puck.x = 8 + puck.r; puck.vx = Math.abs(puck.vx) * 0.92; LeoAudio.click(); }
+      if (puck.x + puck.r > w - 8) { puck.x = w - 8 - puck.r; puck.vx = -Math.abs(puck.vx) * 0.92; LeoAudio.click(); }
+
+      if (puck.y - puck.r < 8) {
+        if (inGoalX) {
+          sBot++; sBotEl.textContent = String(sBot);
+          particles.burst(puck.x, 12, '#00e5ff', 30, 260); LeoAudio.coin();
+          if (sBot >= 7) { over = true; LeoAudio.win(); mTitle.textContent = '🏆 YOU WIN!'; mSub.textContent = `${sBot} - ${sTop}`; overlay.classList.remove('hidden'); }
+          else resetRound();
+        } else { puck.y = 8 + puck.r; puck.vy = Math.abs(puck.vy) * 0.92; LeoAudio.click(); }
+      }
+      if (puck.y + puck.r > h - 8) {
+        if (inGoalX) {
+          sTop++; sTopEl.textContent = String(sTop);
+          particles.burst(puck.x, h - 12, '#ff3b7f', 30, 260); LeoAudio.explode();
+          if (sTop >= 7) { over = true; LeoAudio.lose(); mTitle.textContent = vsAI ? 'BOT WINS!' : 'TOP WINS!'; mSub.textContent = `${sTop} - ${sBot}`; overlay.classList.remove('hidden'); }
+          else resetRound();
+        } else { puck.y = h - 8 - puck.r; puck.vy = -Math.abs(puck.vy) * 0.92; LeoAudio.click(); }
+      }
+    }
+
+    // Draw Rink
+    ctx.fillStyle = '#060a16';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(0,229,255,0.45)'; ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(8, h * 0.5); ctx.lineTo(w - 8, h * 0.5); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, 58, 0, Math.PI * 2); ctx.stroke();
+
+    // Goals
+    const gw = w * 0.44;
+    ctx.fillStyle = '#ff3b7f'; ctx.fillRect(w * 0.5 - gw / 2, 4, gw, 8);
+    ctx.fillStyle = '#00e5ff'; ctx.fillRect(w * 0.5 - gw / 2, h - 12, gw, 8);
+
+    // Mallets & Puck
+    for (const [m, col] of [[p2, '#ff3b7f'], [p1, '#00e5ff']]) {
+      ctx.fillStyle = '#0a1428'; ctx.strokeStyle = col; ctx.lineWidth = 4;
+      ctx.shadowColor = col; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.36, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.fillStyle = '#ffc424';
+    ctx.shadowColor = '#ffc424'; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.arc(puck.x, puck.y, puck.r, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+
+    particles.updateAndDraw(ctx, dt);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

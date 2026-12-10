@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Hyper Snake Arena</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .snake-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px; }
+  #c { width: min(94vw, 390px); height: min(94vw, 390px); border-radius: 16px; border: 2px solid var(--green); background: #070d1b; }
+  .dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 50px); gap: 6px; }
+  .dp { border-radius: 12px; border: 1px solid var(--border); background: rgba(19,28,51,0.92); color: #f8fafc; font-size: 20px; font-weight: 800; }
+  .dp:active { background: rgba(16,232,152,0.3); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🐍 HYPER SNAKE</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">Best</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="portalBtn" title="Portal Walls">🌀</button>
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="snake-wrap">
+      <canvas id="c"></canvas>
+      <div class="dpad">
+        <div></div><button class="dp" data-d="0,-1">▲</button><div></div>
+        <button class="dp" data-d="-1,0">◀</button><button class="dp" data-d="0,1">▼</button><button class="dp" data-d="1,0">▶</button>
+      </div>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title">CRASHED!</div>
+        <div class="modal-sub" id="mSub">Best: 0</div>
+        <div class="modal-score" id="mScore">0</div>
+        <button class="btn-primary" id="againBtn">SLITHER AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const bestEl = document.getElementById('bestVal');
+  const overlay = document.getElementById('overlay');
+  const mScore = document.getElementById('mScore');
+  const mSub = document.getElementById('mSub');
+  const portalBtn = document.getElementById('portalBtn');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const N = 20;
+  let snake, dir, nextDir, food, bonus, score, best = LeoArcade.getBest('snake_hyper'), portals = true, alive = true, acc = 0, swStart = null;
+  bestEl.textContent = best;
+
+  function placeFood() {
+    while (true) {
+      const fx = Math.floor(Math.random() * N), fy = Math.floor(Math.random() * N);
+      if (!snake.some(s => s.x === fx && s.y === fy)) return { x: fx, y: fy };
+    }
+  }
+
+  function init() {
+    snake = [{ x: 10, y: 10 }, { x: 9, y: 10 }, { x: 8, y: 10 }];
+    dir = { x: 1, y: 0 }; nextDir = { x: 1, y: 0 };
+    food = placeFood(); bonus = null; score = 0; alive = true; acc = 0;
+    scoreEl.textContent = '0';
+    overlay.classList.add('hidden');
+  }
+
+  function setDir(nx, ny) {
+    if (nx === -dir.x && ny === -dir.y) return;
+    nextDir = { x: nx, y: ny };
+  }
+
+  document.querySelectorAll('[data-d]').forEach(b => b.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const [dx, dy] = b.dataset.d.split(',').map(Number);
+    setDir(dx, dy);
+  }));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'w') setDir(0, -1);
+    if (e.key === 'ArrowDown' || e.key === 's') setDir(0, 1);
+    if (e.key === 'ArrowLeft' || e.key === 'a') setDir(-1, 0);
+    if (e.key === 'ArrowRight' || e.key === 'd') setDir(1, 0);
+  });
+  canvas.addEventListener('pointerdown', e => { swStart = { x: e.clientX, y: e.clientY }; });
+  canvas.addEventListener('pointermove', e => {
+    if (!swStart) return;
+    const dx = e.clientX - swStart.x, dy = e.clientY - swStart.y;
+    if (Math.hypot(dx, dy) > 22) {
+      if (Math.abs(dx) > Math.abs(dy)) setDir(dx > 0 ? 1 : -1, 0);
+      else setDir(0, dy > 0 ? 1 : -1);
+      swStart = { x: e.clientX, y: e.clientY };
+    }
+  });
+  window.addEventListener('pointerup', () => { swStart = null; });
+
+  portalBtn.addEventListener('click', () => {
+    portals = !portals;
+    portalBtn.textContent = portals ? '🌀' : '🧱';
+    LeoAudio.click();
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+
+  function step() {
+    dir = nextDir;
+    let nx = snake[0].x + dir.x, ny = snake[0].y + dir.y;
+    if (portals) { nx = (nx + N) % N; ny = (ny + N) % N; }
+    else if (nx < 0 || nx >= N || ny < 0 || ny >= N) return die();
+
+    if (snake.some((s, idx) => idx < snake.length - 1 && s.x === nx && s.y === ny)) return die();
+    snake.unshift({ x: nx, y: ny });
+
+    if (nx === food.x && ny === food.y) {
+      score += 10; scoreEl.textContent = String(score);
+      best = LeoArcade.setBest('snake_hyper', score); bestEl.textContent = best;
+      LeoAudio.coin();
+      food = placeFood();
+      if (!bonus && Math.random() < 0.25) bonus = { ...placeFood(), ttl: 45 };
+    } else if (bonus && nx === bonus.x && ny === bonus.y) {
+      score += 40; scoreEl.textContent = String(score);
+      best = LeoArcade.setBest('snake_hyper', score); bestEl.textContent = best;
+      LeoAudio.combo(4);
+      bonus = null;
+    } else {
+      snake.pop();
+    }
+    if (bonus) { bonus.ttl--; if (bonus.ttl <= 0) bonus = null; }
+  }
+
+  function die() {
+    alive = false;
+    LeoAudio.lose();
+    mScore.textContent = String(score);
+    mSub.textContent = `Length: ${snake.length} • Best: ${best}`;
+    overlay.classList.remove('hidden');
+  }
+
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (alive) {
+      const tick = Math.max(0.075, 0.145 - snake.length * 0.002);
+      acc += dt;
+      while (acc >= tick && alive) { acc -= tick; step(); }
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const sz = Math.max(1, Math.floor(rect.width));
+    canvas.width = sz * dpr; canvas.height = sz * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cs = sz / N;
+
+    ctx.fillStyle = '#070d1b'; ctx.fillRect(0, 0, sz, sz);
+    ctx.strokeStyle = 'rgba(0,229,255,0.06)';
+    for (let i = 1; i < N; i++) {
+      ctx.beginPath(); ctx.moveTo(i * cs, 0); ctx.lineTo(i * cs, sz); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i * cs); ctx.lineTo(sz, i * cs); ctx.stroke();
+    }
+
+    // Food
+    ctx.fillStyle = '#ff3b7f'; ctx.shadowColor = '#ff3b7f'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc((food.x + 0.5) * cs, (food.y + 0.5) * cs, cs * 0.36, 0, Math.PI * 2); ctx.fill();
+    if (bonus) {
+      ctx.fillStyle = '#ffc424'; ctx.shadowColor = '#ffc424';
+      ctx.beginPath(); ctx.arc((bonus.x + 0.5) * cs, (bonus.y + 0.5) * cs, cs * 0.42, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+
+    // Snake
+    snake.forEach((s, idx) => {
+      ctx.fillStyle = idx === 0 ? '#00e5ff' : (idx % 2 === 0 ? '#10e898' : '#0ec481');
+      ctx.beginPath(); ctx.roundRect(s.x * cs + 1.5, s.y * cs + 1.5, cs - 3, cs - 3, idx === 0 ? 7 : 5); ctx.fill();
+    });
+
+    requestAnimationFrame(loop);
+  }
+  init();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

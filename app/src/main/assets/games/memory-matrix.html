@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Memory Matrix Dual</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .mem-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; padding: 12px; }
+  .mem-grid {
+    width: min(92vw, 390px); display: grid; gap: 8px;
+  }
+  .mcard {
+    aspect-ratio: 1; border-radius: 14px; border: 1.5px solid var(--border);
+    background: #101930; display: grid; place-items: center;
+    font-size: clamp(22px, 6.5vw, 30px); cursor: pointer;
+    transition: transform 0.16s, background 0.16s;
+  }
+  .mcard.open { background: #16264a; border-color: var(--cyan); transform: scale(1.02); }
+  .mcard.done { background: rgba(16,232,152,0.16); border-color: var(--green); }
+  .mcard.lit { background: var(--cyan); box-shadow: 0 0 22px var(--cyan); }
+  .mode-row { display: flex; gap: 8px; width: min(92vw, 390px); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🧠 MEMORY MATRIX</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">Best</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="mem-wrap">
+      <div style="font-size:13px;color:#cbd5e1;font-weight:700" id="statusTxt">Match all pairs!</div>
+      <div class="mem-grid" id="grid"></div>
+      <div class="mode-row">
+        <button class="btn-sec active" data-m="cards">Card Match</button>
+        <button class="btn-sec" data-m="seq">Laser Sequence</button>
+      </div>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">MATRIX CLEARED!</div>
+        <div class="modal-sub" id="mSub">Sharp Mind!</div>
+        <div class="modal-score" id="mScore">0</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const gridEl = document.getElementById('grid');
+  const statusTxt = document.getElementById('statusTxt');
+  const scoreEl = document.getElementById('scoreVal');
+  const bestEl = document.getElementById('bestVal');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const ICONS = ['⚡','🚀','💎','🔥','🛸','🎯','👑','🐉'];
+  let mode = 'cards', score = 0, best = LeoArcade.getBest('memory_matrix');
+  bestEl.textContent = best;
+
+  let deck = [], opened = [], locked = false, matches = 0, streak = 1;
+  let seq = [], userIdx = 0, showingSeq = false;
+
+  function initCards() {
+    score = 0; scoreEl.textContent = '0';
+    deck = [...ICONS, ...ICONS].sort(() => Math.random() - 0.5).map((ic, i) => ({ i, ic, open: false, done: false }));
+    opened = []; locked = false; matches = 0; streak = 1;
+    statusTxt.textContent = 'Match all 8 neon pairs!';
+    overlay.classList.add('hidden');
+    gridEl.style.gridTemplateColumns = 'repeat(4, 1fr)';
+    renderCards();
+  }
+
+  function renderCards() {
+    gridEl.innerHTML = '';
+    deck.forEach(c => {
+      const d = document.createElement('div');
+      d.className = 'mcard' + (c.open ? ' open' : '') + (c.done ? ' done' : '');
+      d.textContent = (c.open || c.done) ? c.ic : '✦';
+      if (!c.open && !c.done) d.style.color = 'rgba(0,229,255,0.35)';
+      d.addEventListener('click', () => {
+        if (locked || c.open || c.done) return;
+        c.open = true; opened.push(c); LeoAudio.click(); renderCards();
+        if (opened.length === 2) {
+          locked = true;
+          const [a, b] = opened;
+          if (a.ic === b.ic) {
+            a.done = true; b.done = true; matches++;
+            score += 100 * streak; streak++;
+            scoreEl.textContent = String(score);
+            best = LeoArcade.setBest('memory_matrix', score); bestEl.textContent = best;
+            LeoAudio.combo(streak); opened = []; locked = false; renderCards();
+            if (matches === ICONS.length) {
+              LeoAudio.win();
+              mTitle.textContent = '🏆 MATRIX CLEARED!';
+              mSub.textContent = `Best: ${best}`; mScore.textContent = String(score);
+              overlay.classList.remove('hidden');
+            }
+          } else {
+            streak = 1;
+            setTimeout(() => { a.open = false; b.open = false; opened = []; locked = false; renderCards(); }, 620);
+          }
+        }
+      });
+      gridEl.appendChild(d);
+    });
+  }
+
+  function initSeq() {
+    score = 0; scoreEl.textContent = '0'; seq = [];
+    overlay.classList.add('hidden');
+    gridEl.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    nextSeqRound();
+  }
+
+  function nextSeqRound() {
+    seq.push(Math.floor(Math.random() * 9));
+    userIdx = 0; showingSeq = true;
+    statusTxt.textContent = `Watch Pattern (Level ${seq.length})`;
+    renderSeq(-1);
+    seq.forEach((cell, idx) => {
+      setTimeout(() => {
+        LeoAudio.combo(1 + (cell % 6));
+        renderSeq(cell);
+        setTimeout(() => renderSeq(-1), 280);
+      }, 450 + idx * 460);
+    });
+    setTimeout(() => {
+      showingSeq = false;
+      statusTxt.textContent = `Repeat ${seq.length} tiles!`;
+    }, 520 + seq.length * 460);
+  }
+
+  function renderSeq(litIdx) {
+    gridEl.innerHTML = '';
+    for (let i = 0; i < 9; i++) {
+      const d = document.createElement('div');
+      d.className = 'mcard' + (i === litIdx ? ' lit' : '');
+      d.addEventListener('click', () => {
+        if (showingSeq) return;
+        if (i === seq[userIdx]) {
+          LeoAudio.combo(1 + (i % 6));
+          d.classList.add('lit');
+          setTimeout(() => d.classList.remove('lit'), 180);
+          userIdx++;
+          if (userIdx === seq.length) {
+            score += seq.length * 50; scoreEl.textContent = String(score);
+            best = LeoArcade.setBest('memory_matrix', score); bestEl.textContent = best;
+            showingSeq = true;
+            setTimeout(nextSeqRound, 520);
+          }
+        } else {
+          LeoAudio.lose();
+          mTitle.textContent = 'SEQUENCE BROKEN';
+          mSub.textContent = `Reached Level ${seq.length} • Best: ${best}`;
+          mScore.textContent = String(score);
+          overlay.classList.remove('hidden');
+        }
+      });
+      gridEl.appendChild(d);
+    }
+  }
+
+  function start() { if (mode === 'cards') initCards(); else initSeq(); }
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); start(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); start(); });
+  document.querySelectorAll('[data-m]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-m]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    mode = btn.dataset.m; LeoAudio.click(); start();
+  }));
+
+  start();
+})();
+</script>
+</body>
+</html>

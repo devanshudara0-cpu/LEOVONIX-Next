@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/homeRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation"
+    android:paddingTop="0dp">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <com.google.android.material.navigationrail.NavigationRailView
+            android:id="@+id/nav_rail_view"
+            android:layout_width="@dimen/nav_rail_view_width"
+            android:layout_height="match_parent"
+            android:background="?attr/primaryGrayBackground"
+            android:descendantFocusability="afterDescendants"
+            app:itemIconTint="@color/item_select_color"
+            app:itemTextColor="@color/item_select_color"
+            app:headerLayout="@layout/rail_header"
+            app:labelVisibilityMode="unlabeled"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:menu="@menu/bottom_nav_menu"
+            app:menuGravity="center">
+
+            <include layout="@layout/rail_footer"/>
+
+        </com.google.android.material.navigationrail.NavigationRailView>
+        <!-- android:layout_height="65dp"
+                              app:labelVisibilityMode="unlabeled"
+
+                  -->
+        <androidx.fragment.app.FragmentContainerView
+            android:id="@+id/nav_host_fragment"
+            android:name="androidx.navigation.fragment.NavHostFragment"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            app:defaultNavHost="true"
+            app:layout_constraintBottom_toTopOf="@+id/cast_mini_controller_holder"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@+id/nav_rail_view"
+            app:layout_constraintTop_toTopOf="parent"
+            app:navGraph="@navigation/mobile_navigation" />
+
+        <LinearLayout
+            android:id="@+id/cast_mini_controller_holder"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:layout_constraintBottom_toTopOf="@+id/nav_view_container"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@+id/nav_rail_view"
+            tools:layout_height="100dp">
+            <!--com.google.android.gms.cast.framework.media.widget.MiniControllerFragment-->
+            <fragment
+                android:id="@+id/cast_mini_controller"
+                class="com.leovonix.core.ui.MyMiniControllerFragment"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+
+                app:castControlButtons="@array/cast_mini_controller_control_buttons"
+                app:customCastBackgroundColor="?attr/primaryGrayBackground"
+                tools:ignore="FragmentTagUsage" />
+        </LinearLayout>
+
+        <!-- 3 Separate Neon Obsidian Bottom Nav Boxes -->
+        <LinearLayout
+            android:id="@+id/nav_view_container"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="18dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintWidth_max="430dp">
+
+            <com.google.android.material.bottomnavigation.BottomNavigationView
+                android:id="@+id/nav_view"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone"
+                app:menu="@menu/bottom_nav_menu" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/nav_box_home"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/nav_view_height"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackgroundBorderless"
+                app:cardBackgroundColor="#0B111E"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="3dp"
+                app:strokeColor="#B000E5FF"
+                app:strokeWidth="1.5dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/nav_box_home_led"
+                        android:layout_width="28dp"
+                        android:layout_height="3.5dp"
+                        android:layout_marginBottom="4dp"
+                        android:background="@color/colorAccent" />
+
+                    <ImageView
+                        android:id="@+id/nav_box_home_icon"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="@string/title_home"
+                        android:src="@drawable/home_icon_selector"
+                        app:tint="@color/colorAccent" />
+
+                    <TextView
+                        android:id="@+id/nav_box_home_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="@font/google_sans"
+                        android:text="@string/title_home"
+                        android:textColor="@color/colorAccent"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/nav_box_search"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/nav_view_height"
+                android:layout_marginHorizontal="6dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackgroundBorderless"
+                app:cardBackgroundColor="#121A2B"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="10dp"
+                app:strokeColor="#35FFFFFF"
+                app:strokeWidth="1.2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/nav_box_search_led"
+                        android:layout_width="28dp"
+                        android:layout_height="3.5dp"
+                        android:layout_marginBottom="4dp"
+                        android:alpha="0"
+                        android:background="@color/colorAccent" />
+
+                    <ImageView
+                        android:id="@+id/nav_box_search_icon"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="@string/title_search"
+                        android:src="@drawable/search_icon"
+                        app:tint="@color/textColor" />
+
+                    <TextView
+                        android:id="@+id/nav_box_search_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="@font/google_sans"
+                        android:text="@string/title_search"
+                        android:textColor="@color/textColor"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/nav_box_games"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/nav_view_height"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackgroundBorderless"
+                app:cardBackgroundColor="#121A2B"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="10dp"
+                app:strokeColor="#35FFFFFF"
+                app:strokeWidth="1.2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/nav_box_games_led"
+                        android:layout_width="28dp"
+                        android:layout_height="3.5dp"
+                        android:layout_marginBottom="4dp"
+                        android:alpha="0"
+                        android:background="@color/colorAccent" />
+
+                    <ImageView
+                        android:id="@+id/nav_box_games_icon"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="@string/games"
+                        android:src="@drawable/ic_game_selector"
+                        app:tint="@color/textColor" />
+
+                    <TextView
+                        android:id="@+id/nav_box_games_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="@font/google_sans"
+                        android:text="@string/games"
+                        android:textColor="@color/textColor"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+        </LinearLayout>
+
+        <!-- Top-Right More Button (Replaces old profile icon) -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/top_more_card"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="38dp"
+            android:layout_marginEnd="14dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            app:cardBackgroundColor="#E60D1426"
+            app:cardCornerRadius="21dp"
+            app:cardElevation="10dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:strokeColor="#8000E5FF"
+            app:strokeWidth="1.5dp">
+
+            <ImageView
+                android:id="@+id/top_more_icon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/title_more"
+                android:src="@drawable/ic_more_menu"
+                app:tint="@color/colorAccent" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Floating More Menu (Expands to the LEFT of top_more_card) -->
+        <include
+            android:id="@+id/more_menu_layout"
+            layout="@layout/floating_more_menu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            app:layout_constraintBottom_toBottomOf="@+id/top_more_card"
+            app:layout_constraintEnd_toStartOf="@+id/top_more_card"
+            app:layout_constraintTop_toTopOf="@+id/top_more_card" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</FrameLayout>

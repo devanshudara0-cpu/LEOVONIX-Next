@@ -1,0 +1,12 @@
+{
+  "name": "LEOVONIX Master Repository",
+  "version": 1,
+  "last_updated": "2026-12-09",
+  "repositories": [
+    {
+      "name": "LEOVONIX Official Servers",
+      "url": "https://raw.githubusercontent.com/devanshudara0-cpu/leovonix-extensions/main/repo.json",
+      "description": "Official verified LEOVONIX streaming extensions for Movies, Series, Anime & Live TV"
+    }
+  ]
+}

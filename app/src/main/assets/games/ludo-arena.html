@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Ludo Clash Neon</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .ludo-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 8px; }
+  .ludo-top { display: flex; align-items: center; justify-content: space-between; width: min(94vw, 410px); gap: 8px; }
+  .dice-box {
+    display: flex; align-items: center; gap: 10px;
+    background: rgba(13,20,38,0.92); border: 1.5px solid var(--border);
+    padding: 8px 14px; border-radius: 16px; cursor: pointer;
+  }
+  .dice-face {
+    width: 40px; height: 40px; border-radius: 10px; background: #f8fafc; color: #050811;
+    display: grid; place-items: center; font-size: 22px; font-weight: 900;
+    box-shadow: 0 4px 12px rgba(0,229,255,0.35);
+    transition: transform 0.2s;
+  }
+  .dice-box.rolling .dice-face { transform: rotate(160deg) scale(1.1); }
+  #ludoCanvas {
+    width: min(94vw, 410px); height: min(94vw, 410px);
+    border-radius: 16px; border: 2px solid var(--border);
+    background: #090f1f;
+  }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🎲 LUDO CLASH</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Turn</span><span class="val" id="turnName">YOU</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="modeBtn" title="Mode">🤖</button>
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="ludo-wrap">
+      <div class="ludo-top">
+        <div style="font-size:13px;color:#cbd5e1;font-weight:700" id="msgText">Tap ROLL DICE to begin!</div>
+        <div class="dice-box" id="diceBtn">
+          <div class="dice-face" id="diceFace">🎲</div>
+          <div style="font-size:12px;font-weight:800;color:var(--cyan)" id="rollLbl">ROLL</div>
+        </div>
+      </div>
+      <canvas id="ludoCanvas"></canvas>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">VICTORY!</div>
+        <div class="modal-sub" id="mSub">Match Finished</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('ludoCanvas');
+  const diceBtn = document.getElementById('diceBtn');
+  const diceFace = document.getElementById('diceFace');
+  const msgText = document.getElementById('msgText');
+  const turnName = document.getElementById('turnName');
+  const modeBtn = document.getElementById('modeBtn');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const COLORS = ['#ff3b7f', '#10e898', '#ffc424', '#00e5ff'];
+  const NAMES = ['RED', 'GREEN', 'YELLOW', 'CYAN'];
+  // 52 outer track coordinates on a 15x15 grid
+  const TRACK = [
+    [6,1],[6,2],[6,3],[6,4],[6,5],
+    [5,6],[4,6],[3,6],[2,6],[1,6],[0,6],
+    [0,7],[0,8],
+    [1,8],[2,8],[3,8],[4,8],[5,8],
+    [6,9],[6,10],[6,11],[6,12],[6,13],[6,14],
+    [7,14],[8,14],
+    [8,13],[8,12],[8,11],[8,10],[8,9],
+    [9,8],[10,8],[11,8],[12,8],[13,8],[14,8],
+    [14,7],[14,6],
+    [13,6],[12,6],[11,6],[10,6],[9,6],
+    [8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
+    [7,0],[6,0]
+  ];
+  const START_IDX = [0, 13, 26, 39];
+  const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+  const HOME_LANES = [
+    [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+    [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+    [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]],
+    [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+  ];
+  const BASES = [
+    [[2,2],[2,3],[3,2],[3,3]],
+    [[2,11],[2,12],[3,11],[3,12]],
+    [[11,11],[11,12],[12,11],[12,12]],
+    [[11,2],[11,3],[12,2],[12,3]],
+  ];
+
+  // progress: -1 = yard, 0..50 = outer track steps from START_IDX, 51..56 = home lane (56 = goal)
+  let tokens, curPlayer, diceVal, phase, vsAI = true, winners = [];
+  // Active players: 0 (Red - You/P1) & 2 (Yellow - AI/P2) for fast duel, OR 4P? Let's do 4P (Red=You, Green/Yellow/Cyan=AI or Pass&Play)!
+  function init() {
+    tokens = [[ -1,-1,-1,-1 ], [ -1,-1,-1,-1 ], [ -1,-1,-1,-1 ], [ -1,-1,-1,-1 ]];
+    curPlayer = 0; diceVal = 0; phase = 'roll'; winners = [];
+    overlay.classList.add('hidden');
+    diceFace.textContent = '🎲';
+    updateUI();
+    draw();
+  }
+
+  function isAI(p) { return vsAI && p !== 0; }
+  function updateUI() {
+    turnName.textContent = isAI(curPlayer) ? `BOT ${NAMES[curPlayer]}` : NAMES[curPlayer];
+    turnName.style.color = COLORS[curPlayer];
+    if (phase === 'roll') msgText.textContent = isAI(curPlayer) ? 'Bot rolling...' : `${NAMES[curPlayer]}: Roll the dice!`;
+    else if (phase === 'pick') msgText.textContent = `Rolled ${diceVal}! Tap a glowing token`;
+  }
+
+  function globalIdx(player, prog) {
+    if (prog < 0 || prog > 50) return -1;
+    return (START_IDX[player] + prog) % 52;
+  }
+
+  function tokenGridPos(player, idx, prog) {
+    if (prog < 0) return BASES[player][idx];
+    if (prog <= 50) return TRACK[globalIdx(player, prog)];
+    return HOME_LANES[player][Math.min(5, prog - 51)];
+  }
+
+  function validTokens(p, roll) {
+    const out = [];
+    tokens[p].forEach((pr, i) => {
+      if (pr === -1 && roll === 6) out.push(i);
+      else if (pr >= 0 && pr < 56 && pr + roll <= 56) out.push(i);
+    });
+    return out;
+  }
+
+  function nextTurn() {
+    do { curPlayer = (curPlayer + 1) % 4; } while (winners.includes(curPlayer) && winners.length < 4);
+    phase = 'roll';
+    updateUI();
+    draw();
+    if (isAI(curPlayer) && winners.length < 3) setTimeout(rollDice, 480);
+  }
+
+  function moveToken(p, tIdx) {
+    let pr = tokens[p][tIdx];
+    const wasHome = pr === -1;
+    pr = wasHome ? 0 : pr + diceVal;
+    tokens[p][tIdx] = pr;
+
+    let bonus = diceVal === 6 || pr === 56;
+    if (pr >= 0 && pr <= 50) {
+      const g = globalIdx(p, pr);
+      if (!SAFE.has(g)) {
+        for (let op = 0; op < 4; op++) {
+          if (op === p) continue;
+          tokens[op].forEach((opr, oi) => {
+            if (opr >= 0 && opr <= 50 && globalIdx(op, opr) === g) {
+              tokens[op][oi] = -1;
+              bonus = true;
+              LeoAudio.explode();
+            }
+          });
+        }
+      }
+    }
+    if (pr === 56) LeoAudio.coin(); else LeoAudio.click();
+
+    if (tokens[p].every(x => x === 56) && !winners.includes(p)) {
+      winners.push(p);
+      if (p === 0 || winners.length >= 3) {
+        LeoAudio.win();
+        mTitle.textContent = p === 0 ? '🏆 YOU WIN!' : `${NAMES[p]} WINS!`;
+        mSub.textContent = 'Great match in Ludo Clash Neon!';
+        overlay.classList.remove('hidden');
+        draw();
+        return;
+      }
+    }
+
+    if (bonus) {
+      phase = 'roll';
+      updateUI();
+      draw();
+      if (isAI(curPlayer)) setTimeout(rollDice, 450);
+    } else {
+      nextTurn();
+    }
+  }
+
+  function rollDice() {
+    if (phase !== 'roll') return;
+    phase = 'anim';
+    diceBtn.classList.add('rolling');
+    LeoAudio.click();
+    setTimeout(() => {
+      diceBtn.classList.remove('rolling');
+      diceVal = 1 + Math.floor(Math.random() * 6);
+      diceFace.textContent = ['⚀','⚁','⚂','⚃','⚄','⚅'][diceVal - 1];
+      const valids = validTokens(curPlayer, diceVal);
+      if (!valids.length) {
+        msgText.textContent = `Rolled ${diceVal} — no valid moves`;
+        draw();
+        setTimeout(nextTurn, 650);
+        return;
+      }
+      if (isAI(curPlayer)) {
+        // Smart AI pick: capture > goal > exit yard > advance lead
+        let pick = valids[0], bestScore = -1;
+        for (const ti of valids) {
+          const curP = tokens[curPlayer][ti];
+          const np = curP === -1 ? 0 : curP + diceVal;
+          let sc = np;
+          if (curP === -1) sc += 40;
+          if (np === 56) sc += 120;
+          if (np <= 50) {
+            const g = globalIdx(curPlayer, np);
+            if (!SAFE.has(g)) {
+              for (let op = 0; op < 4; op++) if (op !== curPlayer && tokens[op].some(x => x >= 0 && x <= 50 && globalIdx(op, x) === g)) sc += 150;
+            }
+          }
+          if (sc > bestScore) { bestScore = sc; pick = ti; }
+        }
+        phase = 'pick'; updateUI(); draw();
+        setTimeout(() => moveToken(curPlayer, pick), 360);
+      } else if (valids.length === 1) {
+        phase = 'pick'; updateUI(); draw();
+        setTimeout(() => moveToken(curPlayer, valids[0]), 240);
+      } else {
+        phase = 'pick';
+        updateUI();
+        draw();
+      }
+    }, 240);
+  }
+
+  diceBtn.addEventListener('click', () => { if (!isAI(curPlayer)) rollDice(); });
+
+  canvas.addEventListener('click', (e) => {
+    if (phase !== 'pick' || isAI(curPlayer)) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const cell = rect.width / 15;
+    const valids = validTokens(curPlayer, diceVal);
+    for (const ti of valids) {
+      const [r, c] = tokenGridPos(curPlayer, ti, tokens[curPlayer][ti]);
+      const tx = (c + 0.5) * cell, ty = (r + 0.5) * cell;
+      if (Math.hypot(x - tx, y - ty) < cell * 0.9) {
+        moveToken(curPlayer, ti);
+        return;
+      }
+    }
+  });
+
+  function draw() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const s = Math.max(1, Math.floor(rect.width));
+    canvas.width = s * dpr; canvas.height = s * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cell = s / 15;
+
+    ctx.fillStyle = '#090f1f';
+    ctx.fillRect(0, 0, s, s);
+
+    // Track cells
+    for (let i = 0; i < TRACK.length; i++) {
+      const [r, c] = TRACK[i];
+      ctx.fillStyle = SAFE.has(i) ? '#1a2744' : '#111a31';
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(c * cell, r * cell, cell, cell);
+      ctx.strokeRect(c * cell, r * cell, cell, cell);
+      if (SAFE.has(i)) {
+        ctx.fillStyle = i % 13 === 0 ? COLORS[Math.floor(i / 13)] : '#94a3b8';
+        ctx.font = `${cell * 0.55}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('★', (c + 0.5) * cell, (r + 0.55) * cell);
+      }
+    }
+
+    // Home lanes
+    for (let p = 0; p < 4; p++) {
+      for (let i = 0; i < 5; i++) {
+        const [r, c] = HOME_LANES[p][i];
+        ctx.fillStyle = COLORS[p] + '55';
+        ctx.fillRect(c * cell, r * cell, cell, cell);
+        ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+        ctx.strokeRect(c * cell, r * cell, cell, cell);
+      }
+    }
+
+    // 4 Corner yards
+    const yards = [[0,0,COLORS[0]],[0,9,COLORS[1]],[9,9,COLORS[2]],[9,0,COLORS[3]]];
+    for (let p = 0; p < 4; p++) {
+      const [yr, yc, col] = yards[p];
+      ctx.fillStyle = col + '26';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.fillRect(yc * cell, yr * cell, 6 * cell, 6 * cell);
+      ctx.strokeRect(yc * cell, yr * cell, 6 * cell, 6 * cell);
+      for (const [br, bc] of BASES[p]) {
+        ctx.fillStyle = '#070b17';
+        ctx.beginPath(); ctx.arc((bc + 0.5) * cell, (br + 0.5) * cell, cell * 0.42, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col; ctx.stroke();
+      }
+    }
+
+    // Center trophy box
+    ctx.fillStyle = '#141f3a';
+    ctx.fillRect(6 * cell, 6 * cell, 3 * cell, 3 * cell);
+    ctx.font = `${cell * 1.3}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('👑', 7.5 * cell, 7.5 * cell);
+
+    // Tokens
+    const valids = phase === 'pick' ? validTokens(curPlayer, diceVal) : [];
+    for (let p = 0; p < 4; p++) {
+      for (let ti = 0; ti < 4; ti++) {
+        const pr = tokens[p][ti];
+        const [r, c] = tokenGridPos(p, ti, pr);
+        const offset = (pr >= 0 && pr <= 56) ? ((ti - 1.5) * 1.8) : 0;
+        const x = (c + 0.5) * cell + offset;
+        const y = (r + 0.5) * cell + offset;
+        const glow = p === curPlayer && valids.includes(ti);
+        if (glow) {
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(x, y, cell * 0.44, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = COLORS[p];
+        ctx.beginPath(); ctx.arc(x, y, cell * 0.34, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#040812'; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+    }
+  }
+
+  modeBtn.addEventListener('click', () => {
+    vsAI = !vsAI;
+    modeBtn.textContent = vsAI ? '🤖' : '👥';
+    LeoAudio.click();
+    init();
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  window.addEventListener('resize', draw);
+  init();
+})();
+</script>
+</body>
+</html>

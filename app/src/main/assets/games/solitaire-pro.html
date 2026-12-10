@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Solitaire Neon Pro</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .sol-wrap { width: 100%; height: 100%; padding: 10px; display: flex; flex-direction: column; gap: 12px; max-width: 460px; margin: 0 auto; }
+  .top-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .tab-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; flex: 1; }
+  .slot {
+    aspect-ratio: 0.7; border-radius: 9px; border: 1.5px dashed rgba(0,229,255,0.28);
+    background: rgba(13,20,38,0.65); display: flex; align-items: center; justify-content: center;
+    font-size: 16px; color: rgba(148,163,184,0.45); position: relative; cursor: pointer;
+  }
+  .col { position: relative; }
+  .card {
+    position: absolute; left: 0; right: 0; aspect-ratio: 0.7;
+    border-radius: 9px; border: 1.5px solid rgba(255,255,255,0.22);
+    background: #0f172a; padding: 4px; display: flex; flex-direction: column; justify-content: space-between;
+    font-weight: 800; font-size: clamp(11px, 3vw, 14px);
+    box-shadow: 0 3px 10px rgba(0,0,0,0.45); cursor: pointer;
+  }
+  .card.down {
+    background: repeating-linear-gradient(45deg, #0b1936, #0b1936 5px, #12264d 5px, #12264d 10px);
+    border-color: rgba(0,229,255,0.35);
+  }
+  .card.red { color: #ff4d79; background: #16182c; }
+  .card.blk { color: #00e5ff; background: #0e1a2f; }
+  .card.sel { outline: 2.5px solid #ffc424; transform: translateY(-2px); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🃏 SOLITAIRE</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Moves</span><span class="val" id="movesVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="undoBtn">↩</button>
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage" style="align-items:flex-start;overflow-y:auto;">
+    <div class="sol-wrap">
+      <div class="top-row" id="topRow"></div>
+      <div class="tab-row" id="tabRow"></div>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title">🏆 YOU WIN!</div>
+        <div class="modal-sub" id="mSub">All Foundations Complete!</div>
+        <button class="btn-primary" id="againBtn">NEW DEAL</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const SUITS = ['♠','♥','♣','♦'];
+  const RANKS = ['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+  const topEl = document.getElementById('topRow');
+  const tabEl = document.getElementById('tabRow');
+  const movesEl = document.getElementById('movesVal');
+  const overlay = document.getElementById('overlay');
+  const mSub = document.getElementById('mSub');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  let stock, waste, found, tab, sel = null, moves = 0, hist = [];
+  const isRed = s => s === '♥' || s === '♦';
+
+  function snap() {
+    hist.push(JSON.stringify({ stock, waste, found, tab, moves }));
+    if (hist.length > 30) hist.shift();
+  }
+
+  function init() {
+    const deck = [];
+    for (const s of SUITS) for (let r = 1; r <= 13; r++) deck.push({ s, r, up: false });
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    tab = Array.from({ length: 7 }, () => []);
+    for (let c = 0; c < 7; c++) {
+      for (let i = 0; i <= c; i++) {
+        const card = deck.pop();
+        card.up = (i === c);
+        tab[c].push(card);
+      }
+    }
+    stock = deck; waste = []; found = [[],[],[],[]];
+    sel = null; moves = 0; hist = [];
+    overlay.classList.add('hidden');
+    render();
+  }
+
+  function tryMoveToFound(card, srcObj) {
+    for (let f = 0; f < 4; f++) {
+      const top = found[f][found[f].length - 1];
+      if ((!top && card.r === 1) || (top && top.s === card.s && card.r === top.r + 1)) {
+        snap();
+        if (srcObj.type === 'waste') waste.pop();
+        else {
+          tab[srcObj.col].pop();
+          const last = tab[srcObj.col][tab[srcObj.col].length - 1];
+          if (last) last.up = true;
+        }
+        found[f].push(card); moves++; LeoAudio.coin();
+        checkWin(); return true;
+      }
+    }
+    return false;
+  }
+
+  function canStackTab(card, destCol) {
+    const col = tab[destCol];
+    if (!col.length) return card.r === 13;
+    const top = col[col.length - 1];
+    return top.up && isRed(card.s) !== isRed(top.s) && card.r === top.r - 1;
+  }
+
+  function checkWin() {
+    if (found.every(f => f.length === 13)) {
+      LeoAudio.win();
+      mSub.textContent = `Completed in ${moves} moves!`;
+      overlay.classList.remove('hidden');
+    }
+  }
+
+  function cardEl(c, selected = false) {
+    const d = document.createElement('div');
+    d.className = 'card ' + (c.up ? (isRed(c.s) ? 'red' : 'blk') : 'down') + (selected ? ' sel' : '');
+    if (c.up) {
+      d.innerHTML = `<div>${RANKS[c.r]}${c.s}</div><div style="text-align:center;font-size:1.3em">${c.s}</div>`;
+    }
+    return d;
+  }
+
+  function render() {
+    movesEl.textContent = String(moves);
+    topEl.innerHTML = ''; tabEl.innerHTML = '';
+
+    // Stock
+    const stSlot = document.createElement('div'); stSlot.className = 'slot';
+    if (stock.length) {
+      const cd = cardEl({ up: false }); cd.style.position = 'static'; cd.style.width = '100%';
+      stSlot.appendChild(cd);
+    } else stSlot.textContent = '↻';
+    stSlot.addEventListener('click', () => {
+      snap();
+      if (stock.length) { const c = stock.pop(); c.up = true; waste.push(c); }
+      else { while (waste.length) { const c = waste.pop(); c.up = false; stock.push(c); } }
+      sel = null; moves++; LeoAudio.click(); render();
+    });
+    topEl.appendChild(stSlot);
+
+    // Waste
+    const wSlot = document.createElement('div'); wSlot.className = 'slot';
+    if (waste.length) {
+      const topW = waste[waste.length - 1];
+      const isSel = sel && sel.type === 'waste';
+      const cd = cardEl(topW, isSel); cd.style.position = 'static'; cd.style.width = '100%';
+      cd.addEventListener('click', () => {
+        if (isSel && tryMoveToFound(topW, { type: 'waste' })) { sel = null; render(); return; }
+        sel = isSel ? null : { type: 'waste', cards: [topW] };
+        LeoAudio.click(); render();
+      });
+      wSlot.appendChild(cd);
+    }
+    topEl.appendChild(wSlot);
+
+    // Spacer
+    topEl.appendChild(document.createElement('div'));
+
+    // 4 Foundations
+    for (let f = 0; f < 4; f++) {
+      const fSlot = document.createElement('div'); fSlot.className = 'slot';
+      const pile = found[f];
+      if (pile.length) {
+        const cd = cardEl(pile[pile.length - 1]); cd.style.position = 'static'; cd.style.width = '100%';
+        fSlot.appendChild(cd);
+      } else fSlot.textContent = SUITS[f];
+      fSlot.addEventListener('click', () => {
+        if (sel && sel.cards.length === 1) {
+          const card = sel.cards[0];
+          const top = pile[pile.length - 1];
+          if ((!top && card.r === 1) || (top && top.s === card.s && card.r === top.r + 1)) {
+            snap();
+            if (sel.type === 'waste') waste.pop();
+            else { tab[sel.col].pop(); const l = tab[sel.col][tab[sel.col].length - 1]; if (l) l.up = true; }
+            pile.push(card); sel = null; moves++; LeoAudio.coin(); checkWin(); render();
+          }
+        }
+      });
+      topEl.appendChild(fSlot);
+    }
+
+    // 7 Tableau columns
+    for (let c = 0; c < 7; c++) {
+      const colEl = document.createElement('div'); colEl.className = 'col';
+      const emptySlot = document.createElement('div'); emptySlot.className = 'slot'; emptySlot.textContent = 'K';
+      emptySlot.addEventListener('click', () => {
+        if (sel && canStackTab(sel.cards[0], c)) moveSelectedTo(c);
+      });
+      colEl.appendChild(emptySlot);
+
+      tab[c].forEach((card, idx) => {
+        const isSel = sel && sel.type === 'tab' && sel.col === c && idx >= sel.idx;
+        const cd = cardEl(card, isSel);
+        cd.style.top = (idx * 22) + 'px';
+        cd.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!card.up) return;
+          if (sel) {
+            if (isSel && sel.cards.length === 1 && idx === tab[c].length - 1) {
+              if (tryMoveToFound(card, { type: 'tab', col: c })) { sel = null; render(); return; }
+            }
+            if (canStackTab(sel.cards[0], c)) { moveSelectedTo(c); return; }
+          }
+          sel = isSel ? null : { type: 'tab', col: c, idx, cards: tab[c].slice(idx) };
+          LeoAudio.click(); render();
+        });
+        colEl.appendChild(cd);
+      });
+      tabEl.appendChild(colEl);
+    }
+  }
+
+  function moveSelectedTo(destCol) {
+    snap();
+    if (sel.type === 'waste') tab[destCol].push(waste.pop());
+    else {
+      const moved = tab[sel.col].splice(sel.idx);
+      tab[destCol].push(...moved);
+      const last = tab[sel.col][tab[sel.col].length - 1];
+      if (last) last.up = true;
+    }
+    sel = null; moves++; LeoAudio.click(); render();
+  }
+
+  document.getElementById('undoBtn').addEventListener('click', () => {
+    if (!hist.length) return;
+    const s = JSON.parse(hist.pop());
+    stock = s.stock; waste = s.waste; found = s.found; tab = s.tab; moves = s.moves; sel = null;
+    LeoAudio.click(); render();
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+
+  init();
+})();
+</script>
+</body>
+</html>

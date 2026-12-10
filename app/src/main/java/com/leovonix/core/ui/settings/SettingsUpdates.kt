@@ -1,0 +1,388 @@
+package com.leovonix.core.ui.settings
+
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.edit
+import androidx.navigation.fragment.findNavController
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.leovonix.core.AutoDownloadMode
+import com.leovonix.core.BuildConfig
+import com.leovonix.core.LeoApp
+import com.leovonix.core.CommonActivity.showToast
+import com.leovonix.core.R
+import com.leovonix.core.app
+import com.leovonix.core.databinding.LogcatBinding
+import com.leovonix.core.mvvm.logError
+import com.leovonix.core.mvvm.safe
+import com.leovonix.core.network.initClient
+import com.leovonix.core.plugins.PluginManager
+import com.leovonix.core.services.BackupWorkManager
+import com.leovonix.core.ui.BasePreferenceFragmentCompat
+import com.leovonix.core.ui.settings.Globals.EMULATOR
+import com.leovonix.core.ui.settings.SettingsFragment.Companion.getPref
+import com.leovonix.core.ui.settings.SettingsFragment.Companion.hideOn
+import com.leovonix.core.ui.settings.SettingsFragment.Companion.setPaddingBottom
+import com.leovonix.core.ui.settings.SettingsFragment.Companion.setToolBarScrollFlags
+import com.leovonix.core.ui.settings.SettingsFragment.Companion.setUpToolbar
+import com.leovonix.core.ui.settings.utils.getChooseFolderLauncher
+import com.leovonix.core.utils.BackupUtils
+import com.leovonix.core.utils.BackupUtils.restorePrompt
+import com.leovonix.core.utils.Coroutines.ioSafe
+import com.leovonix.core.utils.InAppUpdater.installPreReleaseIfNeeded
+import com.leovonix.core.utils.InAppUpdater.runAutoUpdate
+import com.leovonix.core.utils.SingleSelectionHelper.showBottomDialog
+import com.leovonix.core.utils.SingleSelectionHelper.showDialog
+import com.leovonix.core.utils.UIHelper.clipboardHelper
+import com.leovonix.core.utils.UIHelper.dismissSafe
+import com.leovonix.core.utils.UIHelper.hideKeyboard
+import com.leovonix.core.utils.downloader.VideoDownloadManager
+import com.leovonix.core.utils.txt
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import io.noties.markwon.Markwon
+import io.noties.markwon.linkify.LinkifyPlugin
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.lang.System.currentTimeMillis
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class SettingsUpdates : BasePreferenceFragmentCompat() {
+    private fun showChangelogDialog() {
+        val context = context ?: return
+        val markwon = Markwon.builder(context)
+            .usePlugin(LinkifyPlugin.create())
+            .build()
+
+        val changelog = try {
+            val jsonString = context.assets.open("changelogs.json").bufferedReader().use { it.readText() }
+            val changelogs = com.leovonix.core.utils.AppUtils.parseJson<List<ChangelogItem>>(jsonString)
+            // Find matching version or use first one
+            val currentChangelog = changelogs.find { it.version == BuildConfig.VERSION_NAME } ?: changelogs.firstOrNull()
+            
+            if (currentChangelog != null) {
+                currentChangelog.markdown
+            } else {
+                getDefaultChangelog()
+            }
+        } catch (e: Exception) {
+            getDefaultChangelog()
+        }
+
+        // Theme adaptive and stylish BottomSheetDialog
+        val dialog = com.google.android.material.bottomsheet.BottomSheetDialog(context, R.style.AppBottomSheetDialogTheme)
+        val dialogView = layoutInflater.inflate(R.layout.dialog_changelog, null)
+        dialog.setContentView(dialogView)
+
+        dialog.setOnShowListener {
+            val bottomSheet = dialog.findViewById<android.view.View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (bottomSheet != null) {
+                val behavior = com.google.android.material.bottomsheet.BottomSheetBehavior.from(bottomSheet)
+                behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+                behavior.skipCollapsed = true
+            }
+        }
+
+        // X button removed from layout (commented in dialog_changelog.xml)
+        // val closeButton = dialogView.findViewById<android.widget.ImageView>(R.id.closeButton)
+        val changelogTextView = dialogView.findViewById<android.widget.TextView>(R.id.changelogTextView)
+
+        markwon.setMarkdown(changelogTextView, changelog)
+
+        // closeButton?.setOnClickListener {
+        //     dialog.dismiss()
+        // }
+
+        dialog.show()
+    }
+
+    private data class ChangelogItem(
+        val version: String,
+        val markdown: String
+    )
+
+    private fun getDefaultChangelog(): String {
+        return """
+            # LEOVONIX v${BuildConfig.VERSION_NAME}
+            
+            ### 🚀 What's New
+            - **Unified Streaming Experience**: Powered by the LEOVONIX extension engine.
+            - **Fast Extension Loading**: Quick repository and plugin management.
+            - **System Compatibility**: Built-in tool to check device readiness.
+            - **App Info & Cache**: Quick access to app settings and cache management.
+            - **Markdown Support**: Changelogs and legal notices support rich formatting.
+            
+            ### 🛠 Fixes & Improvements
+            - Improved stability on Android and Android TV.
+            - Faster extension loading and playback handoff.
+            - Fixed various UI bugs in the settings screen.
+            - Optimized performance for low-end devices.
+            
+            *Thanks for using LEOVONIX!*
+        """.trimIndent()
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        setUpToolbar(R.string.category_updates)
+        setPaddingBottom()
+        setToolBarScrollFlags()
+    }
+
+    private val pathPicker = getChooseFolderLauncher { uri, path ->
+        if(uri == null) return@getChooseFolderLauncher
+
+        val context = context ?: LeoApp.context ?: return@getChooseFolderLauncher
+        (path ?: uri.toString()).let {
+            PreferenceManager.getDefaultSharedPreferences(context).edit {
+                putString(getString(R.string.backup_path_key), uri.toString())
+                putString(getString(R.string.backup_dir_key), it)
+            }
+        }
+    }
+
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        hideKeyboard()
+        setPreferencesFromResource(R.xml.settings_updates, rootKey)
+        val settingsManager = PreferenceManager.getDefaultSharedPreferences(requireContext())
+
+        getPref(R.string.backup_key)?.setOnPreferenceClickListener {
+            BackupUtils.backup(activity)
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.automatic_backup_key)?.setOnPreferenceClickListener {
+            val prefNames = resources.getStringArray(R.array.periodic_work_names)
+            val prefValues = resources.getIntArray(R.array.periodic_work_values)
+            val current = settingsManager.getInt(getString(R.string.automatic_backup_key), 0)
+
+            activity?.showDialog(
+                prefNames.toList(),
+                prefValues.indexOf(current),
+                getString(R.string.backup_frequency),
+                true,
+                {}
+            ) { index ->
+                settingsManager.edit {
+                    putInt(getString(R.string.automatic_backup_key), prefValues[index])
+                }
+                BackupWorkManager.enqueuePeriodicWork(
+                    context ?: LeoApp.context,
+                    prefValues[index].toLong()
+                )
+            }
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.redo_setup_key)?.setOnPreferenceClickListener {
+            findNavController().navigate(R.id.navigation_setup_language)
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.restore_key)?.setOnPreferenceClickListener {
+            activity?.restorePrompt()
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.whats_new_key)?.setOnPreferenceClickListener {
+            showChangelogDialog()
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.faq_key)?.setOnPreferenceClickListener {
+            findNavController().navigate(R.id.navigation_faq)
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.backup_path_key)?.hideOn(EMULATOR)?.setOnPreferenceClickListener {
+            val dirs = getBackupDirsForDisplay()
+            val currentDir =
+                settingsManager.getString(getString(R.string.backup_dir_key), null)
+                    ?: context?.let { ctx -> BackupUtils.getDefaultBackupDir(ctx)?.filePath() }
+
+            activity?.showBottomDialog(
+                dirs + listOf(getString(R.string.custom)),
+                dirs.indexOf(currentDir),
+                getString(R.string.backup_path_title),
+                true,
+                {}
+            ) {
+                // Last = custom
+                if (it == dirs.size) {
+                    try {
+                        pathPicker.launch(Uri.EMPTY)
+                    } catch (e: Exception) {
+                        logError(e)
+                    }
+                } else {
+                    // Sets both visual and actual paths.
+                    // path = used uri
+                    // dir = dir path
+                    settingsManager.edit {
+                        putString(getString(R.string.backup_path_key), dirs[it])
+                        putString(getString(R.string.backup_dir_key), dirs[it])
+                    }
+                }
+            }
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.show_logcat_key)?.setOnPreferenceClickListener { pref ->
+            val builder = AlertDialog.Builder(pref.context, R.style.AlertDialogCustom)
+
+            val binding = LogcatBinding.inflate(layoutInflater, null, false)
+            builder.setView(binding.root)
+
+            val dialog = builder.create()
+            dialog.show()
+
+            val logList = mutableListOf<String>()
+            try {
+                // https://developer.android.com/studio/command-line/logcat
+                val process = Runtime.getRuntime().exec("logcat -d")
+                val bufferedReader = BufferedReader(InputStreamReader(process.inputStream))
+                bufferedReader.lineSequence().forEach { logList.add(it) }
+            } catch (e: Exception) {
+                logError(e) // kinda ironic
+            }
+
+            val adapter = LogcatAdapter().apply { submitList(logList) }
+            binding.logcatRecyclerView.layoutManager = LinearLayoutManager(pref.context)
+            binding.logcatRecyclerView.adapter = adapter
+
+            binding.copyBtt.setOnClickListener {
+                clipboardHelper(txt("Logcat"), logList.joinToString("\n"))
+                dialog.dismissSafe(activity)
+            }
+
+            binding.clearBtt.setOnClickListener {
+                Runtime.getRuntime().exec("logcat -c")
+                dialog.dismissSafe(activity)
+            }
+
+            binding.saveBtt.setOnClickListener {
+                val date = SimpleDateFormat("yyyy_MM_dd_HH_mm", Locale.getDefault()).format(Date(currentTimeMillis()))
+                var fileStream: OutputStream? = null
+                try {
+                    fileStream = VideoDownloadManager.setupStream(
+                        it.context,
+                        "logcat_${date}",
+                        null,
+                        "txt",
+                        false
+                    ).openNew()
+                    fileStream.writer().use { writer -> writer.write(logList.joinToString("\n")) }
+                    dialog.dismissSafe(activity)
+                } catch (t: Throwable) {
+                    logError(t)
+                    showToast(t.message)
+                }
+            }
+
+            binding.closeBtt.setOnClickListener {
+                dialog.dismissSafe(activity)
+            }
+
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.apk_installer_key)?.setOnPreferenceClickListener {
+            val prefNames = resources.getStringArray(R.array.apk_installer_pref)
+            val prefValues = resources.getIntArray(R.array.apk_installer_values)
+
+            // Use legacy installer as default until we make the new installer completely reliable
+            val currentInstaller =
+                settingsManager.getInt(getString(R.string.apk_installer_key), 1)
+
+            activity?.showBottomDialog(
+                prefNames.toList(),
+                prefValues.indexOf(currentInstaller),
+                getString(R.string.apk_installer_settings),
+                true,
+                {}
+            ) { num ->
+                try {
+                    settingsManager.edit {
+                        putInt(getString(R.string.apk_installer_key), prefValues[num])
+                    }
+                } catch (e: Exception) {
+                    logError(e)
+                }
+            }
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.manual_check_update_key)?.let { pref ->
+            pref.summary = BuildConfig.VERSION_NAME
+            pref.setOnPreferenceClickListener {
+                ioSafe {
+                    if (activity?.runAutoUpdate(false) == false) {
+                        activity?.runOnUiThread {
+                            showToast(
+                                R.string.no_update_found,
+                                Toast.LENGTH_SHORT
+                            )
+                        }
+                    }
+                }
+                return@setOnPreferenceClickListener true
+            }
+        }
+        
+        getPref(R.string.install_prerelease_key)?.let { pref ->
+            pref.isVisible = BuildConfig.FLAVOR == "stable"
+            pref.setOnPreferenceClickListener {
+                activity?.installPreReleaseIfNeeded()
+                return@setOnPreferenceClickListener true
+            }
+        }
+
+        getPref(R.string.auto_download_plugins_key)?.setOnPreferenceClickListener {
+            val prefNames = resources.getStringArray(R.array.auto_download_plugin)
+            val prefValues =
+                enumValues<AutoDownloadMode>().sortedBy { x -> x.value }.map { x -> x.value }
+
+            val current = settingsManager.getInt(getString(R.string.auto_download_plugins_key), 0)
+
+            activity?.showBottomDialog(
+                prefNames.toList(),
+                prefValues.indexOf(current),
+                getString(R.string.automatic_plugin_download_mode_title),
+                true,
+                {}
+            ) { num ->
+                settingsManager.edit {
+                    putInt(getString(R.string.auto_download_plugins_key), prefValues[num])
+                }
+                (context ?: LeoApp.context)?.let { ctx -> app.initClient(ctx) }
+            }
+            return@setOnPreferenceClickListener true
+        }
+
+        getPref(R.string.manual_update_plugins_key)?.setOnPreferenceClickListener {
+            ioSafe {
+                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_manuallyReloadAndUpdatePlugins(activity ?: return@ioSafe)
+            }
+            return@setOnPreferenceClickListener true // Return true for the listener
+        }
+    }
+
+    private fun getBackupDirsForDisplay(): List<String> {
+        return safe {
+            context?.let { ctx ->
+                val defaultDir = BackupUtils.getDefaultBackupDir(ctx)?.filePath()
+                val first = listOf(defaultDir)
+                (runCatching {
+                    first + BackupUtils.getCurrentBackupDir(ctx).let {
+                                it.first?.filePath() ?: it.second
+                            }
+                }.getOrNull() ?: first).filterNotNull().distinct()
+            }
+        } ?: emptyList()
+    }
+}

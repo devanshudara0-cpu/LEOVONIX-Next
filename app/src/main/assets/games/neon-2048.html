@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>2048 Neon Ultra</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+<style>
+  .g-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; padding: 12px; }
+  .grid-2048 {
+    width: min(92vw, 390px); height: min(92vw, 390px);
+    background: #0a1226; border: 2px solid var(--border); border-radius: 18px;
+    padding: 10px; display: grid; gap: 8px;
+    box-shadow: 0 12px 35px rgba(0,0,0,0.55);
+  }
+  .tile {
+    border-radius: 12px; display: grid; place-items: center;
+    font-weight: 900; transition: transform 0.12s ease;
+    background: #141f3b; color: #f8fafc;
+  }
+  .mode-row { display: flex; gap: 8px; width: min(92vw, 390px); }
+</style>
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🔢 2048 ULTRA</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">Best</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="undoBtn" title="Undo">↩</button>
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="g-wrap">
+      <div class="grid-2048" id="board"></div>
+      <div class="mode-row">
+        <button class="btn-sec active" data-sz="4">4 x 4 Classic</button>
+        <button class="btn-sec" data-sz="5">5 x 5 Ultra</button>
+      </div>
+      <div style="font-size:12px;color:#94a3b8">Swipe anywhere or use Arrow Keys</div>
+    </div>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title" id="mTitle">GAME OVER</div>
+        <div class="modal-sub" id="mSub">No moves left</div>
+        <div class="modal-score" id="mScore">0</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const boardEl = document.getElementById('board');
+  const scoreEl = document.getElementById('scoreVal');
+  const bestEl = document.getElementById('bestVal');
+  const overlay = document.getElementById('overlay');
+  const mTitle = document.getElementById('mTitle');
+  const mSub = document.getElementById('mSub');
+  const mScore = document.getElementById('mScore');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const COLORS = {
+    0: ['#141f3b', '#141f3b'],
+    2: ['#1e3a5f', '#e2e8f0'],
+    4: ['#0f4c75', '#e0f2fe'],
+    8: ['#0284c7', '#ffffff'],
+    16: ['#06b6d4', '#04121f'],
+    32: ['#10b981', '#04121f'],
+    64: ['#8b5cf6', '#ffffff'],
+    128: ['#ec4899', '#ffffff'],
+    256: ['#f43f5e', '#ffffff'],
+    512: ['#f59e0b', '#04121f'],
+    1024: ['#eab308', '#04121f'],
+    2048: ['#00e5ff', '#04121f']
+  };
+
+  let size = 4, grid, score, prev, best = LeoArcade.getBest('neon_2048'), wonShown = false, startPt = null;
+  bestEl.textContent = best;
+
+  function init() {
+    grid = Array.from({ length: size }, () => Array(size).fill(0));
+    score = 0; prev = null; wonShown = false;
+    spawn(); spawn();
+    overlay.classList.add('hidden');
+    render();
+  }
+
+  function spawn() {
+    const empty = [];
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!grid[r][c]) empty.push([r, c]);
+    if (!empty.length) return;
+    const [r, c] = empty[Math.floor(Math.random() * empty.length)];
+    grid[r][c] = Math.random() < 0.88 ? 2 : 4;
+  }
+
+  function slideLine(arr) {
+    const nz = arr.filter(x => x !== 0);
+    let pts = 0;
+    for (let i = 0; i < nz.length - 1; i++) {
+      if (nz[i] === nz[i + 1]) {
+        nz[i] *= 2; pts += nz[i];
+        nz.splice(i + 1, 1);
+      }
+    }
+    while (nz.length < size) nz.push(0);
+    return { line: nz, pts };
+  }
+
+  function move(dir) {
+    const snap = { grid: grid.map(r => r.slice()), score };
+    let moved = false, gained = 0;
+    for (let i = 0; i < size; i++) {
+      let line = [];
+      for (let j = 0; j < size; j++) {
+        if (dir === 'L') line.push(grid[i][j]);
+        else if (dir === 'R') line.push(grid[i][size - 1 - j]);
+        else if (dir === 'U') line.push(grid[j][i]);
+        else line.push(grid[size - 1 - j][i]);
+      }
+      const { line: nl, pts } = slideLine(line);
+      gained += pts;
+      for (let j = 0; j < size; j++) {
+        let r, c;
+        if (dir === 'L') { r = i; c = j; }
+        else if (dir === 'R') { r = i; c = size - 1 - j; }
+        else if (dir === 'U') { r = j; c = i; }
+        else { r = size - 1 - j; c = i; }
+        if (grid[r][c] !== nl[j]) moved = true;
+        grid[r][c] = nl[j];
+      }
+    }
+    if (!moved) return;
+    prev = snap;
+    score += gained;
+    best = LeoArcade.setBest('neon_2048', score);
+    bestEl.textContent = best;
+    if (gained > 0) LeoAudio.combo(Math.min(6, Math.floor(Math.log2(gained)))); else LeoAudio.click();
+    spawn();
+    render();
+    checkState();
+  }
+
+  function checkState() {
+    if (!wonShown && grid.some(r => r.includes(2048))) {
+      wonShown = true; LeoAudio.win();
+    }
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+      if (!grid[r][c]) return;
+      if (r + 1 < size && grid[r][c] === grid[r + 1][c]) return;
+      if (c + 1 < size && grid[r][c] === grid[r][c + 1]) return;
+    }
+    LeoAudio.lose();
+    mTitle.textContent = 'NO MOVES LEFT';
+    mSub.textContent = `Best: ${best}`;
+    mScore.textContent = String(score);
+    overlay.classList.remove('hidden');
+  }
+
+  function render() {
+    scoreEl.textContent = String(score);
+    boardEl.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+    boardEl.style.gridTemplateRows = `repeat(${size}, 1fr)`;
+    boardEl.innerHTML = '';
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+      const v = grid[r][c];
+      const [bg, fg] = COLORS[v] || ['#00e5ff', '#04121f'];
+      const d = document.createElement('div');
+      d.className = 'tile';
+      d.style.background = bg; d.style.color = fg;
+      d.style.fontSize = size === 5 ? (v >= 1000 ? '17px' : '21px') : (v >= 1000 ? '21px' : '26px');
+      if (v) d.textContent = v;
+      boardEl.appendChild(d);
+    }
+  }
+
+  document.addEventListener('pointerdown', e => { startPt = { x: e.clientX, y: e.clientY }; });
+  document.addEventListener('pointerup', e => {
+    if (!startPt) return;
+    const dx = e.clientX - startPt.x, dy = e.clientY - startPt.y;
+    startPt = null;
+    if (Math.hypot(dx, dy) < 26) return;
+    if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'R' : 'L');
+    else move(dy > 0 ? 'D' : 'U');
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') move('L');
+    if (e.key === 'ArrowRight') move('R');
+    if (e.key === 'ArrowUp') move('U');
+    if (e.key === 'ArrowDown') move('D');
+  });
+
+  document.getElementById('undoBtn').addEventListener('click', () => {
+    if (!prev) return;
+    grid = prev.grid; score = prev.score; prev = null;
+    LeoAudio.click(); render();
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.querySelectorAll('[data-sz]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-sz]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    size = Number(btn.dataset.sz);
+    LeoAudio.click(); init();
+  }));
+
+  init();
+})();
+</script>
+</body>
+</html>

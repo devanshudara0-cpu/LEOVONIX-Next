@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Block Blast Neon</title>
+<link rel="stylesheet" href="leo_arcade.css" />
+</head>
+<body>
+<div class="arcade-shell">
+  <div class="hud">
+    <div class="hud-brand">🧱 BLOCK BLAST</div>
+    <div class="hud-stats">
+      <div class="stat-pill"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+      <div class="stat-pill"><span class="lbl">Best</span><span class="val" id="bestVal">0</span></div>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="resetBtn">↻</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="c" class="game-canvas"></canvas>
+    <div class="overlay hidden" id="overlay">
+      <div class="modal-card">
+        <div class="modal-title">NO MOVES LEFT!</div>
+        <div class="modal-sub" id="mSub">Great run!</div>
+        <div class="modal-score" id="mScore">0</div>
+        <button class="btn-primary" id="againBtn">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leo_arcade.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const scoreEl = document.getElementById('scoreVal');
+  const bestEl = document.getElementById('bestVal');
+  const overlay = document.getElementById('overlay');
+  const mScore = document.getElementById('mScore');
+  const mSub = document.getElementById('mSub');
+  LeoArcade.bindMuteButton(document.getElementById('muteBtn'));
+
+  const particles = new LeoArcade.ParticlePool();
+  const SHAPES = [
+    [[1]], [[1,1]], [[1],[1]], [[1,1,1]], [[1],[1],[1]], [[1,1,1,1]], [[1],[1],[1],[1]],
+    [[1,1],[1,1]], [[1,1,1],[0,1,0]], [[1,1],[1,0]], [[1,1],[0,1]], [[1,0],[1,1]],
+    [[1,1,1],[1,0,0]], [[1,1,1],[0,0,1]], [[1,1,0],[0,1,1]]
+  ];
+  const PAL = ['#00e5ff','#ff3b7f','#ffc424','#10e898','#a855f7'];
+  let grid, tray, score, best = LeoArcade.getBest('block_blast'), drag = null, shake = 0;
+  bestEl.textContent = best;
+
+  function makePiece() {
+    return {
+      shape: SHAPES[Math.floor(Math.random() * SHAPES.length)],
+      col: PAL[Math.floor(Math.random() * PAL.length)]
+    };
+  }
+  function init() {
+    grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+    tray = [makePiece(), makePiece(), makePiece()];
+    score = 0; drag = null; shake = 0;
+    scoreEl.textContent = '0';
+    overlay.classList.add('hidden');
+  }
+
+  function layout(w, h) {
+    const boardSize = Math.min(w - 28, h * 0.58, 380);
+    const cell = boardSize / 8;
+    const bx = (w - boardSize) / 2, by = 18;
+    const trayY = by + boardSize + 24;
+    const slotW = (w - 24) / 3;
+    return { boardSize, cell, bx, by, trayY, slotW };
+  }
+
+  function canPlace(shape, r0, c0) {
+    for (let r = 0; r < shape.length; r++)
+      for (let c = 0; c < shape[0].length; c++) {
+        if (!shape[r][c]) continue;
+        const rr = r0 + r, cc = c0 + c;
+        if (rr < 0 || rr >= 8 || cc < 0 || cc >= 8 || grid[rr][cc]) return false;
+      }
+    return true;
+  }
+
+  function anyMovePossible() {
+    for (const p of tray) {
+      if (!p) continue;
+      for (let r = 0; r < 8; r++)
+        for (let c = 0; c < 8; c++)
+          if (canPlace(p.shape, r, c)) return true;
+    }
+    return false;
+  }
+
+  function place(idx, r0, c0, lay) {
+    const p = tray[idx];
+    let blocks = 0;
+    for (let r = 0; r < p.shape.length; r++)
+      for (let c = 0; c < p.shape[0].length; c++)
+        if (p.shape[r][c]) { grid[r0 + r][c0 + c] = p.col; blocks++; }
+
+    let fullR = [], fullC = [];
+    for (let r = 0; r < 8; r++) if (grid[r].every(Boolean)) fullR.push(r);
+    for (let c = 0; c < 8; c++) if (grid.every(row => row[c])) fullC.push(c);
+
+    for (const r of fullR) for (let c = 0; c < 8; c++) {
+      particles.burst(lay.bx + (c + 0.5) * lay.cell, lay.by + (r + 0.5) * lay.cell, grid[r][c], 6, 150);
+      grid[r][c] = null;
+    }
+    for (const c of fullC) for (let r = 0; r < 8; r++) {
+      if (grid[r][c]) particles.burst(lay.bx + (c + 0.5) * lay.cell, lay.by + (r + 0.5) * lay.cell, grid[r][c], 6, 150);
+      grid[r][c] = null;
+    }
+
+    const lines = fullR.length + fullC.length;
+    score += blocks * 10 + lines * lines * 100;
+    scoreEl.textContent = String(score);
+    best = LeoArcade.setBest('block_blast', score);
+    bestEl.textContent = best;
+    if (lines > 0) { LeoAudio.combo(lines); shake = 8; } else LeoAudio.click();
+
+    tray[idx] = null;
+    if (tray.every(x => !x)) tray = [makePiece(), makePiece(), makePiece()];
+
+    if (!anyMovePossible()) {
+      LeoAudio.lose();
+      mScore.textContent = String(score);
+      mSub.textContent = `Best: ${best}`;
+      overlay.classList.remove('hidden');
+    }
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const lay = layout(r.width, r.height);
+    if (y >= lay.trayY - 12) {
+      const idx = Math.min(2, Math.max(0, Math.floor((x - 12) / lay.slotW)));
+      if (tray[idx]) {
+        drag = { idx, x, y };
+        LeoAudio.click();
+      }
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const r = canvas.getBoundingClientRect();
+    drag.x = e.clientX - r.left;
+    drag.y = e.clientY - r.top;
+  });
+  window.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const r = canvas.getBoundingClientRect();
+    const lay = layout(r.width, r.height);
+    const p = tray[drag.idx];
+    const liftY = drag.y - lay.cell * 2.1;
+    const c0 = Math.round((drag.x - (p.shape[0].length * lay.cell) / 2 - lay.bx) / lay.cell);
+    const r0 = Math.round((liftY - (p.shape.length * lay.cell) / 2 - lay.by) / lay.cell);
+    if (canPlace(p.shape, r0, c0)) place(drag.idx, r0, c0, lay);
+    drag = null;
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+  document.getElementById('againBtn').addEventListener('click', () => { LeoAudio.click(); init(); });
+
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.04, (now - last) / 1000);
+    last = now;
+    const { ctx, w, h } = LeoArcade.fitCanvas(canvas);
+    const lay = layout(w, h);
+
+    ctx.save();
+    if (shake > 0) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.85; }
+    ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, w, h);
+
+    // 8x8 Board
+    ctx.fillStyle = '#0b1224';
+    ctx.strokeStyle = 'rgba(0,229,255,0.3)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(lay.bx - 6, lay.by - 6, lay.boardSize + 12, lay.boardSize + 12, 14); ctx.fill(); ctx.stroke();
+
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const x = lay.bx + c * lay.cell, y = lay.by + r * lay.cell;
+      ctx.fillStyle = grid[r][c] || '#121c36';
+      ctx.beginPath(); ctx.roundRect(x + 2, y + 2, lay.cell - 4, lay.cell - 4, 6); ctx.fill();
+    }
+
+    // Ghost preview
+    if (drag) {
+      const p = tray[drag.idx];
+      const liftY = drag.y - lay.cell * 2.1;
+      const c0 = Math.round((drag.x - (p.shape[0].length * lay.cell) / 2 - lay.bx) / lay.cell);
+      const r0 = Math.round((liftY - (p.shape.length * lay.cell) / 2 - lay.by) / lay.cell);
+      if (canPlace(p.shape, r0, c0)) {
+        ctx.fillStyle = p.col + '55';
+        for (let r = 0; r < p.shape.length; r++)
+          for (let c = 0; c < p.shape[0].length; c++)
+            if (p.shape[r][c]) {
+              ctx.beginPath();
+              ctx.roundRect(lay.bx + (c0 + c) * lay.cell + 2, lay.by + (r0 + r) * lay.cell + 2, lay.cell - 4, lay.cell - 4, 6);
+              ctx.fill();
+            }
+      }
+    }
+
+    // Tray pieces
+    const tCell = Math.min(lay.cell * 0.56, 22);
+    for (let i = 0; i < 3; i++) {
+      const p = tray[i];
+      if (!p || (drag && drag.idx === i)) continue;
+      const cx = 12 + lay.slotW * (i + 0.5);
+      const cy = lay.trayY + 46;
+      const ox = cx - (p.shape[0].length * tCell) / 2;
+      const oy = cy - (p.shape.length * tCell) / 2;
+      ctx.fillStyle = p.col;
+      for (let r = 0; r < p.shape.length; r++)
+        for (let c = 0; c < p.shape[0].length; c++)
+          if (p.shape[r][c]) {
+            ctx.beginPath(); ctx.roundRect(ox + c * tCell + 1.5, oy + r * tCell + 1.5, tCell - 3, tCell - 3, 4); ctx.fill();
+          }
+    }
+
+    // Dragged piece
+    if (drag) {
+      const p = tray[drag.idx];
+      const liftY = drag.y - lay.cell * 2.1;
+      const ox = drag.x - (p.shape[0].length * lay.cell) / 2;
+      const oy = liftY - (p.shape.length * lay.cell) / 2;
+      ctx.fillStyle = p.col;
+      ctx.shadowColor = p.col; ctx.shadowBlur = 12;
+      for (let r = 0; r < p.shape.length; r++)
+        for (let c = 0; c < p.shape[0].length; c++)
+          if (p.shape[r][c]) {
+            ctx.beginPath(); ctx.roundRect(ox + c * lay.cell + 2, oy + r * lay.cell + 2, lay.cell - 4, lay.cell - 4, 6); ctx.fill();
+          }
+      ctx.shadowBlur = 0;
+    }
+
+    particles.updateAndDraw(ctx, dt);
+    ctx.restore();
+    requestAnimationFrame(loop);
+  }
+  init();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

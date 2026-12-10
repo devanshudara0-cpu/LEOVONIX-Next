@@ -48,19 +48,21 @@
                 android:background="#000000"
                 android:contentDescription="@string/game_icon" />
 
-            <!-- Black gradient overlay at bottom -->
+            <!-- Black gradient overlay hidden so poster title stays bright & crisp -->
             <View
                 android:layout_width="match_parent"
                 android:layout_height="110dp"
                 android:layout_gravity="bottom"
-                android:background="@drawable/gradient_overlay" />
+                android:background="@drawable/gradient_overlay"
+                android:visibility="gone" />
 
             <!-- Featured ribbon -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="top|start"
-                android:layout_margin="12dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="19dp"
+                android:layout_marginEnd="64dp"
                 android:background="@drawable/bg_featured_pill"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"

@@ -3,6 +3,9 @@ name: Build LEOVONIX APK
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/deploy-website.yml'
   workflow_dispatch:
 
 permissions:
@@ -58,11 +61,11 @@ jobs:
           tag_name: v1.0
           name: LEOVONIX v1.0
           body: |
-            ## LEOVONIX v1.0 Release
-            - ⚡ **LEOVONIX Engine**: Modular extension architecture with fast search and streaming playback.
-            - 🎨 **Refreshed LEOVONIX UI**: Updated neon obsidian theme, floating navigation bar, and clean extension cards.
-            - 🛡️ **Clean Experience**: Ad-free startup, blocked third-party donation popups, and official LEOVONIX links.
-            - 👑 **Author:** Devanshu (@Dara_OG) / LEOVONIX
+            ## LEOVONIX v1.0 Official Release
+            - **Machined Hardware UI:** Dark obsidian & cyan chassis, gamepad Arcade tab, telemetry seekbar player dock, and redesigned episode & search cards.
+            - **Verified Official Servers:** Stripped dead/broken extensions and added automatic on-device pruning of removed servers.
+            - **Built-in Offline Arcade & DoH:** Native offline mini-games and Cloudflare DNS-over-HTTPS support.
+            - **Developer:** Devanshu (devanshudara0@gmail.com)
           files: app/build/outputs/apk/stable/debug/leovonix-1.0.apk
           draft: false
           prerelease: false

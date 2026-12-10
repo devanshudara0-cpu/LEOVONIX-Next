@@ -563,14 +563,26 @@ class AniListApi : SyncAPI() {
     data class Title(
         @JsonProperty("english") @SerialName("english") val english: String?,
         @JsonProperty("romaji") @SerialName("romaji") val romaji: String?,
-    )
+    ) {
+        companion object {
+            @JvmField
+            @Suppress("ObjectPropertyName")
+            val `$stable`: Int = 8
+        }
+    }
 
     @Serializable
     data class CoverImage(
         @JsonProperty("medium") @SerialName("medium") val medium: String?,
         @JsonProperty("large") @SerialName("large") val large: String?,
         @JsonProperty("extraLarge") @SerialName("extraLarge") val extraLarge: String?,
-    )
+    ) {
+        companion object {
+            @JvmField
+            @Suppress("ObjectPropertyName")
+            val `$stable`: Int = 8
+        }
+    }
 
     @Serializable
     data class Media(
@@ -910,7 +922,13 @@ class AniListApi : SyncAPI() {
     data class RecommendationConnection(
         @JsonProperty("edges") @SerialName("edges") val edges: List<RecommendationEdge> = emptyList(),
         @JsonProperty("nodes") @SerialName("nodes") val nodes: List<Recommendation> = emptyList(),
-    )
+    ) {
+        companion object {
+            @JvmField
+            @Suppress("ObjectPropertyName")
+            val `$stable`: Int = 8
+        }
+    }
 
     @Serializable
     data class RecommendationEdge(
@@ -1012,7 +1030,13 @@ class AniListApi : SyncAPI() {
     data class SeasonNextAiringEpisode(
         @JsonProperty("episode") @SerialName("episode") val episode: Int?,
         @JsonProperty("timeUntilAiring") @SerialName("timeUntilAiring") val timeUntilAiring: Int?,
-    )
+    ) {
+        companion object {
+            @JvmField
+            @Suppress("ObjectPropertyName")
+            val `$stable`: Int = 8
+        }
+    }
 
     @Serializable
     data class SeasonEdges(
@@ -1096,7 +1120,13 @@ class AniListApi : SyncAPI() {
         @JsonProperty("lastPage") @SerialName("lastPage") val lastPage: Int?,
         @JsonProperty("perPage") @SerialName("perPage") val perPage: Int?,
         @JsonProperty("hasNextPage") @SerialName("hasNextPage") val hasNextPage: Boolean?,
-    )
+    ) {
+        companion object {
+            @JvmField
+            @Suppress("ObjectPropertyName")
+            val `$stable`: Int = 8
+        }
+    }
 
     @Serializable
     data class LikeAnime(

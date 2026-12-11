@@ -200,7 +200,13 @@ export default function Home() {
             LEOVONIX indexes publicly available links via modular extensions and does not host any
             media files.
           </p>
-          <div className="mt-4 flex justify-center gap-6">
+          <div className="mt-4 flex flex-wrap justify-center gap-6">
+            <Link href="/privacy" className="hover:text-[#00E5FF] transition-colors">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-[#00E5FF] transition-colors">
+              Terms &amp; Conditions
+            </Link>
             <Link
               href="https://github.com/devanshudara0-cpu/LEOVONIX-Next"
               className="hover:text-[#00E5FF] transition-colors"

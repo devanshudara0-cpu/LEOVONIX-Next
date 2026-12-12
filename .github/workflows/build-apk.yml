@@ -3,9 +3,6 @@ name: Build LEOVONIX APK
 on:
   push:
     branches: [ main ]
-    paths-ignore:
-      - 'website/**'
-      - '.github/workflows/deploy-website.yml'
   workflow_dispatch:
 
 permissions:
@@ -49,8 +46,8 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LEOVONIX-v1.0
-          path: app/build/outputs/apk/stable/debug/leovonix-1.0.apk
+          name: LEOVONIX-v1.1
+          path: app/build/outputs/apk/stable/debug/leovonix-1.1.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -58,15 +55,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         with:
-          tag_name: v1.0
-          name: LEOVONIX v1.0
+          tag_name: v1.1
+          name: LEOVONIX v1.1
           body: |
-            ## LEOVONIX v1.0 Official Release
-            - **Machined Hardware UI:** Dark obsidian & cyan chassis, gamepad Arcade tab, telemetry seekbar player dock, and redesigned episode & search cards.
-            - **Verified Official Servers:** Stripped dead/broken extensions and added automatic on-device pruning of removed servers.
-            - **Built-in Offline Arcade & DoH:** Native offline mini-games and Cloudflare DNS-over-HTTPS support.
-            - **Developer:** Devanshu (devanshudara0@gmail.com)
-          files: app/build/outputs/apk/stable/debug/leovonix-1.0.apk
+            ## LEOVONIX v1.1 Release
+            - ⚡ **LEOVONIX Engine**: Modular extension architecture with fast search and streaming playback.
+            - 🎨 **Refreshed LEOVONIX UI**: Updated neon obsidian theme, floating navigation bar, and clean extension cards.
+            - 🛡️ **Clean Experience**: Ad-free startup, blocked third-party donation popups, and official LEOVONIX links.
+            - 👑 **Author:** Devanshu (@Dara_OG) / LEOVONIX
+          files: app/build/outputs/apk/stable/debug/leovonix-1.1.apk
           draft: false
           prerelease: false
 

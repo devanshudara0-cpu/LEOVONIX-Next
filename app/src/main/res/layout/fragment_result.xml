@@ -269,7 +269,7 @@
                 <FrameLayout
                     android:id="@+id/result_top_holder"
                     android:layout_width="match_parent"
-                    android:layout_height="200dp">
+                    android:layout_height="230dp">
 
                     <FrameLayout
                         android:id="@+id/result_smallscreen_holder"
@@ -361,10 +361,11 @@
                                 android:id="@+id/result_title"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginBottom="5dp"
+                                android:layout_marginBottom="6dp"
+                                android:letterSpacing="0.01"
                                 android:maxLines="2"
                                 android:textColor="?attr/textColor"
-                                android:textSize="20sp"
+                                android:textSize="23sp"
                                 android:textStyle="bold"
                                 tools:text="The Perfect Run The Perfect Run" />
 
@@ -593,7 +594,10 @@
                                 style="@style/WhiteButton"
                                 android:layout_width="match_parent"
                                 android:layout_margin="0dp"
-                                android:visibility="visible" />
+                                android:minHeight="52dp"
+                                android:visibility="visible"
+                                app:backgroundTint="@color/colorAccent"
+                                app:cornerRadius="16dp" />
 
                             <LinearLayout
                                 android:id="@+id/progress_group"
@@ -680,11 +684,17 @@
                                 android:layout_marginEnd="0dp"
                                 android:ellipsize="end"
                                 android:maxLines="1"
+                                android:minHeight="50dp"
                                 android:nextFocusUp="@id/result_bookmark_Button"
                                 android:nextFocusDown="@id/result_download_movie"
                                 android:text="S1E2 Episode 2"
+                                android:textColor="#05060B"
+                                android:textStyle="bold"
                                 android:visibility="gone"
+                                app:backgroundTint="@color/colorAccent"
+                                app:cornerRadius="16dp"
                                 app:icon="@drawable/cast_ic_mini_controller_skip_next"
+                                app:iconTint="#05060B"
                                 tools:visibility="visible" />
                         </LinearLayout>
 
@@ -708,11 +718,17 @@
                                     android:layout_gravity="center_vertical"
                                     android:layout_marginStart="0dp"
                                     android:layout_marginEnd="0dp"
+                                    android:minHeight="52dp"
                                     android:nextFocusUp="@id/result_bookmark_Button"
                                     android:nextFocusDown="@id/result_download_movie"
                                     android:text="@string/play_movie_button"
+                                    android:textColor="#05060B"
+                                    android:textStyle="bold"
                                     android:visibility="visible"
-                                    app:icon="@drawable/ic_baseline_play_arrow_24">
+                                    app:backgroundTint="@color/colorAccent"
+                                    app:cornerRadius="16dp"
+                                    app:icon="@drawable/ic_baseline_play_arrow_24"
+                                    app:iconTint="#05060B">
 
                                     <requestFocus />
 

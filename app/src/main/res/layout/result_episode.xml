@@ -5,14 +5,14 @@
     android:id="@+id/episode_holder"
 
     android:layout_width="match_parent"
-    android:layout_height="52dp"
+    android:layout_height="56dp"
     android:layout_marginBottom="7dp"
 
     android:nextFocusRight="@id/download_button"
-    app:cardBackgroundColor="#0D1526"
-    app:cardCornerRadius="14dp"
+    app:cardBackgroundColor="#0B1324"
+    app:cardCornerRadius="16dp"
     app:cardElevation="0dp"
-    app:strokeColor="#283956"
+    app:strokeColor="#3800E5FF"
     app:strokeWidth="1dp"
     android:foreground="@drawable/outline_drawable"
     >

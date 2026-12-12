@@ -22,7 +22,6 @@ import com.leovonix.core.ui.settings.Globals.TV
 import com.leovonix.core.ui.settings.Globals.isLayout
 import com.leovonix.core.utils.AppContextUtils.openBrowser
 import com.leovonix.core.utils.AppDebug
-import com.leovonix.core.utils.LeoAnalytics
 import com.leovonix.core.utils.Coroutines.runOnMainThread
 import com.leovonix.core.utils.DataStore.getKey
 import com.leovonix.core.utils.DataStore.getKeys
@@ -85,7 +84,6 @@ class LeoApp : Application(), SingletonImageLoader.Factory {
         }
 
         AppDebug.isDebug = BuildConfig.DEBUG
-        LeoAnalytics.start(this)
     }
 
 

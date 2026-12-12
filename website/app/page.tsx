@@ -1,33 +1,57 @@
 import Link from 'next/link'
 
 export const metadata = {
-  title: 'LEOVONIX v1.1 — Machined Streaming & Arcade Engine',
+  title: 'LEOVONIX v1.0 — Machined Streaming & Arcade Engine',
   description:
-    'LEOVONIX v1.1 delivers precision search and streaming across verified movie, series, and anime extensions, built-in offline arcade games, Cloudflare DoH DNS, and a custom dark cyan hardware UI.',
+    'LEOVONIX v1.0 delivers precision search and streaming across verified movie, series, and anime extensions, built-in offline arcade games, Cloudflare DoH DNS, and a custom dark cyan hardware UI.',
   openGraph: {
-    title: 'LEOVONIX v1.1',
+    title: 'LEOVONIX v1.0',
     description: 'Precision Android Streaming, Verified Extensions & Offline Arcade',
     type: 'website',
   },
 }
 
 const APK_DOWNLOAD_URL =
-  'https://github.com/devanshudara0-cpu/LEOVONIX-Next/releases/download/v1.1/leovonix-1.1.apk'
+  'https://github.com/devanshudara0-cpu/LEOVONIX-Next/releases/download/v1.0/leovonix-1.0.apk'
 
 export default function Home() {
   return (
     <main className="min-h-screen bg-[#05060B] text-white font-sans">
+      {/* Header Navbar */}
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-[#05060B]/85 border-b border-white/10">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <LeovonixLogo className="w-10 h-10" />
+            <span className="font-black text-xl tracking-wider text-white">
+              LEOVONIX <span className="text-xs font-semibold text-[#00E5FF] align-middle">v1.0</span>
+            </span>
+          </div>
+          <a
+            href={APK_DOWNLOAD_URL}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#00E5FF] text-[#05060B] font-bold text-sm hover:bg-[#33ECFF] transition-all"
+          >
+            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+            </svg>
+            Download APK
+          </a>
+        </div>
+      </header>
+
       {/* Hero Section */}
       <section className="relative overflow-hidden border-b border-white/10">
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A101D] via-[#05060B] to-[#05060B]" />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(0,229,255,0.14),_transparent_60%)]" />
 
-        <div className="relative max-w-6xl mx-auto px-4 py-20 md:py-28">
+        <div className="relative max-w-6xl mx-auto px-4 py-16 md:py-24">
           <div className="text-center">
+            <div className="flex justify-center mb-6">
+              <LeovonixLogo className="w-20 h-20 drop-shadow-[0_0_24px_rgba(0,229,255,0.35)]" />
+            </div>
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0D1526] border border-[#00E5FF]/35 mb-6">
               <span className="w-2 h-2 rounded-full bg-[#00E5FF] animate-pulse" />
               <span className="text-[#00E5FF] text-sm font-semibold tracking-wide">
-                v1.1 Official Release — Machined Dark Cyan Edition
+                v1.0 Official Release — Machined Dark Cyan Edition
               </span>
             </div>
 
@@ -51,7 +75,7 @@ export default function Home() {
                 <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
                 </svg>
-                Download LEOVONIX v1.1 APK
+                Download LEOVONIX v1.0 APK
               </a>
 
               <Link
@@ -90,7 +114,7 @@ export default function Home() {
       {/* Core Highlights */}
       <section className="py-20 px-4 max-w-6xl mx-auto">
         <h2 className="text-3xl md:text-4xl font-bold text-center mb-4">
-          What&apos;s Inside <span className="text-[#00E5FF]">LEOVONIX v1.1</span>
+          What&apos;s Inside <span className="text-[#00E5FF]">LEOVONIX v1.0</span>
         </h2>
         <p className="text-gray-400 text-center max-w-2xl mx-auto mb-14">
           Every module is tuned for fast search, reliable playback, and zero dead links.
@@ -154,7 +178,7 @@ export default function Home() {
             Telegram Channel
           </Link>
           <Link
-            href="https://www.instagram.com/leovonix_"
+            href="https://www.instagram.com/leovonix_?bqrl=ZnRwZnAzb3gxaDJm"
             className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-[#0D1526] border border-[#2C3E5E] text-white font-bold hover:border-[#00E5FF]/60 transition-all"
           >
             Instagram
@@ -171,12 +195,18 @@ export default function Home() {
       {/* Footer */}
       <footer className="py-10 px-4 border-t border-white/10">
         <div className="max-w-6xl mx-auto text-center text-gray-500 text-sm">
-          <p className="text-gray-300 font-medium">LEOVONIX v1.1 — Built by Devanshu</p>
+          <p className="text-gray-300 font-medium">LEOVONIX v1.0 — Built by Devanshu</p>
           <p className="mt-2">
             LEOVONIX indexes publicly available links via modular extensions and does not host any
             media files.
           </p>
-          <div className="mt-4 flex justify-center gap-6">
+          <div className="mt-4 flex flex-wrap justify-center gap-6">
+            <Link href="/privacy" className="hover:text-[#00E5FF] transition-colors">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-[#00E5FF] transition-colors">
+              Terms &amp; Conditions
+            </Link>
             <Link
               href="https://github.com/devanshudara0-cpu/LEOVONIX-Next"
               className="hover:text-[#00E5FF] transition-colors"
@@ -307,6 +337,18 @@ function DownloadIcon({ className }: { className?: string }) {
         strokeWidth={2}
         d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
       />
+    </svg>
+  )
+}
+
+function LeovonixLogo({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="54" cy="54" r="46" fill="#05060B" stroke="#00E5FF" strokeOpacity="0.35" strokeWidth="2" />
+      <circle cx="54" cy="54" r="40" fill="#0A1020" />
+      <path d="M44,34 L44,74 L72,54 Z" fill="#00E5FF" />
+      <path d="M40,40 L40,68 L28,40 Z" fill="#FF4D6D" fillOpacity="0.9" />
+      <path d="M78,40 L78,68 L90,40 Z" fill="#7C4DFF" fillOpacity="0.9" />
     </svg>
   )
 }
